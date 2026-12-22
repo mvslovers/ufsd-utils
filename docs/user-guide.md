@@ -166,7 +166,7 @@ error: --owner belongs to format 1; format 2 stores numbers (--uid, --gid) and s
 $ ufsd-utils create t4.img --format 1 --uid 3
 error: --uid belongs to format 2
 $ ufsd-utils create t5.img --blksize 2048
-Creating t5.img (10M, format 2, blksize=4096)
+Creating t5.img (10M, format 2, blksize=2048)
 error: invalid block size 2048 for format 2 (must be 4096 or 8192)
 ```
 
@@ -196,6 +196,8 @@ Root mode:       0755
 Root nlink:      2
 Root size:       512 bytes
 Root mtime:      2026-12-22 13:40:59 UTC
+
+  Upload to MVS:  ufsd-utils upload t2.img --dsn YOUR.DATASET.NAME
 ```
 
 For format 1 it shows the block counts, the inode blocks and the owner and
@@ -223,6 +225,8 @@ Root mode:       0755
 Root nlink:      2
 Root size:       128 bytes
 Root mtime:      2026-12-22 13:37:07 UTC
+
+  Upload to MVS:  ufsd-utils upload old.img --dsn YOUR.DATASET.NAME
 ```
 
 `ls` lists a directory, `ls -l` lists it in the long form: mode, link count,
@@ -415,7 +419,8 @@ staff:x:200:ibmuser
 ```
 
 - An owner name is looked up in the passwd file. The match ignores case, as
-  UFSD matches an MVS user id. If a name occurs twice, the first line counts.
+  UFSD matches an MVS user id. The same holds for a group name in the group
+  file and for the user name that stands in for a group. If a name occurs twice, the first line counts.
 - A group name is looked up in the group file. If it is not there, it is looked
   up as a *user* name in the passwd file and takes that user's gid.
 - A file with no owner, or no group, becomes owned by root (uid 0, gid 0).
@@ -573,7 +578,7 @@ UFSD documentation.
 | Symbolic link target | 1 to 253 bytes | 1 to 253 bytes |
 | File size | 4 GiB - 1 | no limit but the size of the image |
 | Smallest image | 8 blocks; `create` says if it needs more | 8 blocks; `create` says if it needs more |
-| Largest image | not checked by ufsd-utils | 2^31 fragments (2 TB with 1024-byte fragments) |
+| Largest image | not checked by ufsd-utils | fewer than 2^31 fragments (just under 2 TB with 1024-byte fragments); `create` refuses more |
 | Owner and group | names of up to 8 characters; a longer name is cut without a message | 32-bit numbers |
 | Time | no limit at 2038 | until 19 January 2038, 03:14:07 UTC |
 
@@ -598,6 +603,7 @@ Every error starts with `error:` and ends the command with the exit code 1.
 | `no uid or gid for ... ` | `convert` found names that neither file knows. Add them or use `--nobody`. |
 | `... is a format 2 (UFS1) image; convert reads format 1` | `convert` only reads format 1. |
 | `no space left on image ...` | The image is full. For `convert`, give `--size`. |
+| `an image of N bytes cannot hold the M inodes of the source; use a larger --size` | `convert` cannot plan enough inodes for the old tree in an image of the given size. Give `--size` more. |
 | `... is not a UFS image` | The file is neither a format 1 nor a format 2 image. |
 | `... is a little-endian UFS1 image` | The image was made for a little-endian machine. ufsd-utils reads big-endian UFS1 only. |
 | `cannot move between two images` | `mv` works inside one image. |
