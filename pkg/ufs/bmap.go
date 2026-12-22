@@ -162,3 +162,24 @@ func (img *Image) readData(di *DiskInode, size uint64) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// pointerBlocks is the number of indirect blocks a file of n blocks needs.
+func (img *Image) pointerBlocks(n uint64) uint64 {
+	p := img.ptrsPerBlock()
+	if n <= NAddrDirect {
+		return 0
+	}
+	n -= NAddrDirect
+	total := uint64(1) // single
+	if n <= p {
+		return total
+	}
+	n -= p
+	total += 1 + (min(n, p*p)+p-1)/p // double: its block and the second level
+	if n <= p*p {
+		return total
+	}
+	n -= p * p
+	total += 1 + (n+p*p-1)/(p*p) + (n+p-1)/p // triple: three levels
+	return total
+}

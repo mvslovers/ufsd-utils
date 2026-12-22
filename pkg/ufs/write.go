@@ -181,14 +181,6 @@ func (img *Image) CreateFile(filePath string, data []byte) error {
 		}
 	}
 
-	// Allocate inode
-	ino, err := img.AllocInode()
-	if err != nil {
-		return fmt.Errorf("alloc inode: %w", err)
-	}
-
-	now := TimeNow()
-
 	// Calculate how many blocks we need
 	if uint64(len(data)) > 0xFFFFFFFF {
 		return fmt.Errorf("file too large: %d bytes (a format 1 file is at most 4 GiB - 1)", len(data))
@@ -199,6 +191,16 @@ func (img *Image) CreateFile(filePath string, data []byte) error {
 		return fmt.Errorf("file too large: %d bytes (%d blocks, max %d)",
 			dataLen, nBlocks, img.maxFileBlocks())
 	}
+
+	if need := nBlocks + img.pointerBlocks(nBlocks); need > uint64(img.sb.TotalFreeBlock) {
+		return fmt.Errorf("no space: %d blocks needed, %d free", need, img.sb.TotalFreeBlock)
+	}
+
+	ino, err := img.AllocInode()
+	if err != nil {
+		return fmt.Errorf("alloc inode: %w", err)
+	}
+	now := TimeNow()
 
 	// Allocate and write data blocks
 	di := &DiskInode{
@@ -215,13 +217,21 @@ func (img *Image) CreateFile(filePath string, data []byte) error {
 	buf := make([]byte, img.blkSize)
 	written := uint32(0)
 
+	// undo what was allocated if something fails half way
+	undo := func(err error) error {
+		img.freeFileBlocks(di)
+		img.FreeInode(ino)
+		img.FlushSuperBlock()
+		return err
+	}
+
 	for i := uint64(0); i < nBlocks; i++ {
 		block, err := img.AllocBlock()
 		if err != nil {
-			return fmt.Errorf("alloc data block %d: %w", i, err)
+			return undo(fmt.Errorf("alloc data block %d: %w", i, err))
 		}
 		if err := img.bmapSet(di, i, block); err != nil {
-			return err
+			return undo(err)
 		}
 
 		// Fill block with data
@@ -236,18 +246,18 @@ func (img *Image) CreateFile(filePath string, data []byte) error {
 		written += chunk
 
 		if err := img.WriteSector(block, buf); err != nil {
-			return fmt.Errorf("write data block %d: %w", i, err)
+			return undo(fmt.Errorf("write data block %d: %w", i, err))
 		}
 	}
 
 	// Write inode
 	if err := img.WriteInode(ino, di); err != nil {
-		return fmt.Errorf("write inode: %w", err)
+		return undo(fmt.Errorf("write inode: %w", err))
 	}
 
 	// Add entry to parent directory
 	if err := img.addDirEntry(parentIno, name, ino); err != nil {
-		return fmt.Errorf("add dir entry: %w", err)
+		return undo(fmt.Errorf("add dir entry: %w", err))
 	}
 
 	return img.FlushSuperBlock()
