@@ -134,11 +134,14 @@ Creating old.img (10M, format 1, blksize=4096, inodes=10.0%)
 | Option | Default | Meaning |
 |---|---|---|
 | `--blksize N` | 4096 | Block size: 512, 1024, 2048, 4096 or 8192. Any other value is refused, because UFSD does not mount it. |
-| `--inodes P` | 10 | Percent of the blocks that hold inodes, 1 to 50. A value outside this range is replaced by 10. |
+| `--inodes P` | 10 | Percent of the blocks that hold inodes, 1 to 50. A value outside this range is refused. |
 | `--owner NAME`, `--group NAME` | none | Owner and group of the root directory. Without them the root directory has no owner (`info` prints `(none)`). |
 
 A file or directory made later takes the owner and group of the directory it
 is made in.
+
+> **A defect** (ufsd-utils#29): `--inodes 0` is accepted. The first line prints
+> `inodes=0.0%`, but the image gets the default 10 percent.
 
 ### Options of the other format
 
@@ -496,12 +499,12 @@ stops and removes it:
 ```
 $ ufsd-utils convert --size 2M big1.img big2.img
 Converting big1.img to big2.img
-error: /big.bin: no space left on image: the source holds 2 inodes and 0 bytes of file data; use a larger --size
+error: /big.bin: no space left on image: the source holds 2 inodes and 3000000 bytes of file data; use a larger --size
 ```
 
-The number of bytes in this message counts the file data copied before the
-file that did not fit; read the size of the old image with `info` and give
-`--size` generously.
+The message names the number of inodes of the old image and the bytes of file
+data in it. Give `--size` more than that, and room for the directories and the
+inodes.
 
 ### What `convert` does not do
 
@@ -568,6 +571,7 @@ Every error starts with `error:` and ends the command with the exit code 1.
 | Message | Meaning |
 |---|---|
 | `... already exists` | `cp`, `mkdir`, `ln -s` and `convert` do not overwrite. Remove the old object. |
+| `invalid inode percentage 90 (must be between 1 and 50)` | `--inodes` of format 1 is outside 1 to 50. |
 | `name too long: ... (104 > 59)` | A format 1 name is at most 59 characters. |
 | `... is a directory (use rm -r)` | `rm` needs `-r` for a directory. |
 | `... directory is not empty` | `rmdir` removes only an empty directory. |
@@ -581,6 +585,10 @@ Every error starts with `error:` and ends the command with the exit code 1.
 | `... is a little-endian UFS1 image` | The image was made for a little-endian machine. ufsd-utils reads big-endian UFS1 only. |
 | `cannot move between two images` | `mv` works inside one image. |
 | `inode N is not a regular file` | `cat` or `cp` named a symbolic link or a directory. |
+
+> **A defect** (ufsd-utils#30): on a format 2 image the `already exists`
+> message names the root directory as `""` where format 1 prints `"/"`:
+> `error: create /s.txt: "s.txt" already exists in ""`.
 
 ## Command summary
 
