@@ -178,7 +178,7 @@ func Open(path string, readOnly bool) (*Image, error) {
 
 	if img.boot.Type != DiskTypeUFS {
 		f.Close()
-		return nil, fmt.Errorf("not a UFS disk (type=%d)", img.boot.Type)
+		return nil, fmt.Errorf("not a format 1 UFS disk (boot type %d); OpenFS opens either format", img.boot.Type)
 	}
 	if img.boot.Type+img.boot.Check != 0xFFFF {
 		f.Close()

@@ -233,6 +233,10 @@ func (f *Image2) copyRun(from, to, n uint32) error {
 	return f.writeAt(buf, f.fragOff(uint64(to)))
 }
 
+// maxInMemory is the most one read returns: the whole file is held in
+// memory, and a size of exabytes is a damaged inode.
+const maxInMemory = 1 << 32
+
 // readData returns n bytes of a file from offset off. Holes read as zero.
 func (f *Image2) readData(d *dinode2, off, n uint64) ([]byte, error) {
 	if off >= d.Size {
@@ -240,6 +244,9 @@ func (f *Image2) readData(d *dinode2, off, n uint64) ([]byte, error) {
 	}
 	if off+n > d.Size {
 		n = d.Size - off
+	}
+	if n > maxInMemory {
+		return nil, fmt.Errorf("%d bytes do not fit in memory in one piece", n)
 	}
 	out := make([]byte, n)
 	bs := uint64(f.bsize)
