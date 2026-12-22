@@ -13,7 +13,7 @@ type Format int
 
 const (
 	// Format1 is the V7-style layout of UFS370 up to UFSD 1.x
-	// (doc/ufsdisk-spec.md).
+	// (internals/ufsdisk-spec.md in the ufsd repository).
 	Format1 Format = 1
 	// Format2 is the 4.4BSD fast file system in its UFS1 form, big-endian.
 	Format2 Format = 2
