@@ -3,6 +3,7 @@ package ufs
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // ResolvePath walks the directory tree from the root to the inode a path
@@ -46,15 +47,37 @@ func (f *Image2) parentDir(p string) (parent uint32, pd *dinode2, name string, e
 	return parent, pd, name, nil
 }
 
-// newInode allocates an inode of the given type below parent and fills the
-// fields every new inode has. Owner and group are those of the parent.
-func (f *Image2) newInode(parent uint32, pd *dinode2, mode uint16, nlink uint16) (uint32, *dinode2, error) {
-	ino, err := f.allocInode(parent/f.ipg, mode&IFMT == IFDIR)
+// attrs are the fields of a new inode that the caller chooses.
+type attrs struct {
+	mode     uint16 // type and permissions
+	uid, gid uint32
+	atime    time.Time
+	mtime    time.Time
+	ctime    time.Time
+	codePage uint32
+}
+
+// inherit gives a new inode the owner of its parent and the current time.
+func (f *Image2) inherit(pd *dinode2, mode uint16) attrs {
+	now := f.now()
+	return attrs{mode: mode, uid: pd.UID, gid: pd.GID, atime: now, mtime: now, ctime: now}
+}
+
+func (d *dinode2) setAttrs(a attrs) {
+	d.Mode, d.UID, d.GID, d.CodePage = a.mode, a.uid, a.gid, a.codePage
+	d.ATime, d.ATimeNsec = unixParts(a.atime)
+	d.MTime, d.MTimeNsec = unixParts(a.mtime)
+	d.CTime, d.CTimeNsec = unixParts(a.ctime)
+}
+
+// newInode allocates an inode below parent.
+func (f *Image2) newInode(parent uint32, a attrs, nlink uint16) (uint32, *dinode2, error) {
+	ino, err := f.allocInode(parent/f.ipg, a.mode&IFMT == IFDIR)
 	if err != nil {
 		return 0, nil, err
 	}
-	d := &dinode2{Mode: mode, NLink: nlink, UID: pd.UID, GID: pd.GID}
-	d.setTimes(f.now())
+	d := &dinode2{NLink: nlink}
+	d.setAttrs(a)
 	return ino, d, nil
 }
 
@@ -72,6 +95,36 @@ func (f *Image2) exists(dir uint32, name string) bool {
 	return err == nil
 }
 
+// commit writes what an operation changed, unless a batch is running.
+func (f *Image2) commit() error {
+	if f.batch {
+		return nil
+	}
+	return f.Flush()
+}
+
+// SetBatch turns off the write-back after every operation, for a caller
+// that makes many changes; Flush (or Close) writes them.
+func (f *Image2) SetBatch(on bool) { f.batch = on }
+
+// makeDir creates the directory name below parent (pd is its inode).
+func (f *Image2) makeDir(parent uint32, pd *dinode2, name []byte, a attrs) (uint32, error) {
+	ino, d, err := f.newInode(parent, a, 2)
+	if err != nil {
+		return 0, err
+	}
+	if err := f.initDir(ino, d, parent); err != nil {
+		f.discard(ino, d)
+		return 0, err
+	}
+	if err := f.addEntry(parent, pd, name, ino, dtDir); err != nil {
+		f.discard(ino, d)
+		return 0, fmt.Errorf("add dir entry: %w", err)
+	}
+	pd.NLink++ // the new directory's ".."
+	return ino, f.writeInode(parent, pd)
+}
+
 // MkDir creates a directory. Owner and group come from the parent.
 func (f *Image2) MkDir(dirPath string) error {
 	parent, pd, name, err := f.parentDir(dirPath)
@@ -81,23 +134,10 @@ func (f *Image2) MkDir(dirPath string) error {
 	if f.exists(parent, name) {
 		return fmt.Errorf("%q already exists", dirPath)
 	}
-	ino, d, err := f.newInode(parent, pd, IFDIR|0755, 2)
-	if err != nil {
+	if _, err := f.makeDir(parent, pd, encodeName(name), f.inherit(pd, IFDIR|0755)); err != nil {
 		return err
 	}
-	if err := f.initDir(ino, d, parent); err != nil {
-		f.discard(ino, d)
-		return err
-	}
-	if err := f.addEntry(parent, pd, encodeName(name), ino, dtDir); err != nil {
-		f.discard(ino, d)
-		return fmt.Errorf("add dir entry: %w", err)
-	}
-	pd.NLink++ // the new directory's ".."
-	if err := f.writeInode(parent, pd); err != nil {
-		return err
-	}
-	return f.Flush()
+	return f.commit()
 }
 
 // initDir allocates the first chunk of a new directory and writes "." and "..".
@@ -132,6 +172,67 @@ func (f *Image2) MkDirAll(dirPath string) error {
 	return nil
 }
 
+// makeFile creates a regular file of size bytes below parent. src returns
+// the n bytes of content at offset off; it is asked for one block at a time.
+func (f *Image2) makeFile(parent uint32, pd *dinode2, name []byte, a attrs, size uint64,
+	src func(off uint64, n int) ([]byte, error)) (uint32, error) {
+	ino, d, err := f.newInode(parent, a, 1)
+	if err != nil {
+		return 0, err
+	}
+	if err := f.grow(ino, d, size, false); err != nil {
+		f.discard(ino, d)
+		return 0, err
+	}
+	d.Size = size
+	if err := f.writeFrom(d, size, src); err != nil {
+		f.discard(ino, d)
+		return 0, err
+	}
+	if err := f.writeInode(ino, d); err != nil {
+		f.discard(ino, d)
+		return 0, err
+	}
+	if err := f.addEntry(parent, pd, name, ino, dtReg); err != nil {
+		f.discard(ino, d)
+		return 0, fmt.Errorf("add dir entry: %w", err)
+	}
+	return ino, nil
+}
+
+// writeFrom writes size bytes from src into the blocks of d, block by block;
+// the last block is padded with zeros to the end of what is allocated for
+// it, so no old bytes stay in the slack.
+func (f *Image2) writeFrom(d *dinode2, size uint64, src func(off uint64, n int) ([]byte, error)) error {
+	bs := uint64(f.bsize)
+	for off := uint64(0); off < size; off += bs {
+		n := bs
+		if size-off < n {
+			n = size - off
+		}
+		chunk, err := src(off, int(n))
+		if err != nil {
+			return err
+		}
+		if uint64(len(chunk)) != n {
+			return fmt.Errorf("source returned %d bytes at %d, wanted %d", len(chunk), off, n)
+		}
+		if alloc := uint64(f.lblkSize(size, off/bs)); alloc > n {
+			padded := make([]byte, alloc)
+			copy(padded, chunk)
+			chunk = padded
+		}
+		if err := f.writeData(d, off, chunk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func bytesSource(data []byte) func(off uint64, n int) ([]byte, error) {
+	return func(off uint64, n int) ([]byte, error) { return data[off : off+uint64(n)], nil }
+}
+
 // CreateFile creates a regular file with the given content. Owner and group
 // come from the parent directory.
 func (f *Image2) CreateFile(filePath string, data []byte) error {
@@ -142,32 +243,45 @@ func (f *Image2) CreateFile(filePath string, data []byte) error {
 	if f.exists(parent, name) {
 		return fmt.Errorf("%q already exists in %q", name, strings.TrimSuffix(filePath, "/"+name))
 	}
-	ino, d, err := f.newInode(parent, pd, IFREG|0644, 1)
+	if _, err := f.makeFile(parent, pd, encodeName(name), f.inherit(pd, IFREG|0644),
+		uint64(len(data)), bytesSource(data)); err != nil {
+		return err
+	}
+	return f.commit()
+}
+
+// makeSymlink creates a symbolic link below parent. A target shorter than 60
+// bytes lives in the inode, a longer one in a block.
+func (f *Image2) makeSymlink(parent uint32, pd *dinode2, name []byte, a attrs, target []byte) (uint32, error) {
+	ino, d, err := f.newInode(parent, a, 1)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if err := f.grow(ino, d, uint64(len(data)), false); err != nil {
-		f.discard(ino, d)
-		return err
-	}
-	d.Size = uint64(len(data))
-	if err := f.writeWhole(d, data); err != nil {
-		f.discard(ino, d)
-		return err
+	if uint32(len(target)) < f.sbU32(sbMaxsymlink) {
+		d.setFastLink(target)
+	} else {
+		if err := f.grow(ino, d, uint64(len(target)), false); err != nil {
+			f.discard(ino, d)
+			return 0, err
+		}
+		d.Size = uint64(len(target))
+		if err := f.writeFrom(d, d.Size, bytesSource(target)); err != nil {
+			f.discard(ino, d)
+			return 0, err
+		}
 	}
 	if err := f.writeInode(ino, d); err != nil {
 		f.discard(ino, d)
-		return err
+		return 0, err
 	}
-	if err := f.addEntry(parent, pd, encodeName(name), ino, dtReg); err != nil {
+	if err := f.addEntry(parent, pd, name, ino, dtLnk); err != nil {
 		f.discard(ino, d)
-		return fmt.Errorf("add dir entry: %w", err)
+		return 0, fmt.Errorf("add dir entry: %w", err)
 	}
-	return f.Flush()
+	return ino, nil
 }
 
-// Symlink creates a symbolic link whose target is stored as given. A target
-// shorter than 60 bytes lives in the inode, a longer one in a block.
+// Symlink creates a symbolic link whose target is stored as given.
 func (f *Image2) Symlink(target []byte, linkPath string) error {
 	if len(target) == 0 || len(target) > SymlinkMax {
 		return fmt.Errorf("symbolic link target of %d bytes (1 to %d allowed)", len(target), SymlinkMax)
@@ -179,32 +293,40 @@ func (f *Image2) Symlink(target []byte, linkPath string) error {
 	if f.exists(parent, name) {
 		return fmt.Errorf("%q already exists in %q", name, strings.TrimSuffix(linkPath, "/"+name))
 	}
-	ino, d, err := f.newInode(parent, pd, IFLNK|0777, 1)
+	if _, err := f.makeSymlink(parent, pd, encodeName(name), f.inherit(pd, IFLNK|0777), target); err != nil {
+		return err
+	}
+	return f.commit()
+}
+
+// linkEntry gives an existing inode another name (a hard link).
+func (f *Image2) linkEntry(parent uint32, pd *dinode2, name []byte, ino uint32) error {
+	d, err := f.readInode(ino)
 	if err != nil {
 		return err
 	}
-	if uint32(len(target)) < f.sbU32(sbMaxsymlink) {
-		d.setFastLink(target)
-	} else {
-		if err := f.grow(ino, d, uint64(len(target)), false); err != nil {
-			f.discard(ino, d)
-			return err
-		}
-		d.Size = uint64(len(target))
-		if err := f.writeWhole(d, target); err != nil {
-			f.discard(ino, d)
-			return err
-		}
+	if d.Mode&IFMT == IFDIR {
+		return fmt.Errorf("a directory cannot have two names")
 	}
-	if err := f.writeInode(ino, d); err != nil {
-		f.discard(ino, d)
+	if d.NLink == 0xFFFF {
+		return fmt.Errorf("too many links")
+	}
+	if err := f.addEntry(parent, pd, name, ino, dirType(d.Mode)); err != nil {
 		return err
 	}
-	if err := f.addEntry(parent, pd, encodeName(name), ino, dtLnk); err != nil {
-		f.discard(ino, d)
-		return fmt.Errorf("add dir entry: %w", err)
+	d.NLink++
+	return f.writeInode(ino, d)
+}
+
+// setAttrs replaces owner, permissions, times and code page of an inode.
+func (f *Image2) setAttrs(ino uint32, a attrs) error {
+	d, err := f.readInode(ino)
+	if err != nil {
+		return err
 	}
-	return f.Flush()
+	a.mode = d.Mode&IFMT | a.mode&^IFMT
+	d.setAttrs(a)
+	return f.writeInode(ino, d)
 }
 
 // ReadFileData reads all data of a regular file.
@@ -272,7 +394,7 @@ func (f *Image2) Remove(filePath string) error {
 	if err := f.dropInode(ino, d); err != nil {
 		return err
 	}
-	return f.Flush()
+	return f.commit()
 }
 
 // RemoveDir deletes an empty directory.
@@ -284,7 +406,7 @@ func (f *Image2) RemoveDir(dirPath string) error {
 	if err := f.removeDirIn(parent, encodeName(name)); err != nil {
 		return fmt.Errorf("%q: %w", dirPath, err)
 	}
-	return f.Flush()
+	return f.commit()
 }
 
 // parentOfTarget is parentDir for a path that must not be the root.
@@ -338,7 +460,7 @@ func (f *Image2) RemoveAll(target string) error {
 	if err := f.removeTree(parent, encodeName(name)); err != nil {
 		return fmt.Errorf("%q: %w", target, err)
 	}
-	return f.Flush()
+	return f.commit()
 }
 
 // removeTree removes name from parent with everything below it.
@@ -470,5 +592,5 @@ func (f *Image2) Rename(oldPath, newPath string) error {
 			}
 		}
 	}
-	return f.Flush()
+	return f.commit()
 }
