@@ -1,10 +1,17 @@
 # ufsd-utils
 
-Host-side tools for UFS370 disk images.
+Host-side tools for UFSD disk images.
 
-Create, inspect, and manipulate UFS370 filesystem images used by the
+Create, inspect, and manipulate the filesystem images used by the
 [UFSD](https://github.com/mvslovers/ufsd) filesystem server on MVS 3.8j
-(Hercules).
+(Hercules). Two disk formats are supported:
+
+- **Format 2** (the default since 2.0.0): the 4.4BSD fast file system in its
+  UFS1 form, big-endian. Names up to 255 characters, numeric owners, fragments,
+  symbolic links. NetBSD's `makefs` writes it and `fsck_ffs` checks it.
+- **Format 1**: the UFS370 layout of UFSD 1.x.
+
+The commands find out the format of an image themselves.
 
 ## Install
 
@@ -22,8 +29,11 @@ go build -o ufsd-utils ./cmd/ufsd-utils
 ## Usage
 
 ```bash
-# Create a new 10MB disk image
-ufsd-utils create httpd-web.img --size 10M --blksize 4096
+# Create a new 10MB disk image (format 2)
+ufsd-utils create httpd-web.img --size 10M
+
+# The old format, for UFSD 1.x
+ufsd-utils create httpd-web-1.img --size 10M --format 1
 
 # Show image metadata
 ufsd-utils info httpd-web.img
@@ -43,10 +53,16 @@ ufsd-utils ln -s index.html httpd-web.img:/default.html
 
 ## Disk Format
 
-UFS370 is a Unix V7-style filesystem adapted for MVS 3.8j. The on-disk
-format specification is in [doc/ufsdisk-spec.md](doc/ufsdisk-spec.md).
+**Format 2** is UFS1 as NetBSD's `sys/ufs/ffs/fs.h` defines it, stored
+big-endian: 4096-byte blocks and 1024-byte fragments by default, cylinder
+groups of 16 MB, directory entries with names of up to 255 bytes (EBCDIC, as
+UFSD stores them), 128-byte inodes with numeric uid and gid and a 64-bit
+size, short symbolic links in the inode. See `doc/testing.md` for how it is
+checked.
 
-Key characteristics:
+**Format 1** is a Unix V7-style filesystem adapted for MVS 3.8j; the
+specification is in [doc/ufsdisk-spec.md](doc/ufsdisk-spec.md):
+
 - Block sizes: 512, 1024, 2048, 4096 or 8192 bytes (default 4096); any other value is refused, because UFSD does not mount it
 - 128-byte inodes with EBCDIC strings and dual-format timestamps
 - 64-byte directory entries (59-char filenames)
@@ -57,7 +73,6 @@ Key characteristics:
 
 ```
 cmd/ufsd-utils/     CLI entry point
-internal/cli/       Cobra command implementations
 pkg/ufs/            UFS370 format library (reusable)
 pkg/ebcdic/         EBCDIC ↔ ASCII conversion
 doc/                Format specification

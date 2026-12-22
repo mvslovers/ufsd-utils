@@ -71,21 +71,28 @@ Options:
 	}
 
 	// Open image and read metadata
-	img, err := ufs.Open(imgPath, true)
+	img, err := ufs.OpenFS(imgPath, true)
 	if err != nil {
 		die("%v", err)
 	}
-	defer img.Close()
+	blkSize := uint32(ufs.DefaultBlockSize)
+	switch v := img.(type) {
+	case *ufs.Image:
+		blkSize = v.BlkSize()
+	case *ufs.Image2:
+		blkSize = v.BlkSize()
+	}
+	img.Close()
 
-	sb := img.SB()
-	blkSize := img.BlkSize()
-	totalBlocks := sb.VolumeSize
-
-	// Read entire image file
+	// Read entire image file; each block is one record of the data set
 	data, err := os.ReadFile(imgPath)
 	if err != nil {
 		die("read image: %v", err)
 	}
+	if len(data)%int(blkSize) != 0 {
+		die("%s is not a whole number of %d-byte blocks", imgPath, blkSize)
+	}
+	totalBlocks := uint32(len(data) / int(blkSize))
 
 	*dsn = strings.ToUpper(*dsn)
 	baseURL := fmt.Sprintf("http://%s:%s/zosmf", cfg.host, cfg.port)
