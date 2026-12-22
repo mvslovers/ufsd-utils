@@ -8,7 +8,8 @@ off-host image provisioning — the alternative to MVS batch FORMAT jobs.
 ## Current Status
 
 **Early development.** Core functionality works (create, info, ls, cp, cat,
-mkdir, rm, rmdir, mv, ln -s) on both formats. Files and directories
+mkdir, rm, rmdir, mv, ln -s) on both formats, and `convert` (format 1 into a new
+format 2 image). Files and directories
 use direct, single, double and triple indirect blocks.
 
 - **Format 1**: the V7-style layout of UFSD 1.x (`doc/ufsdisk-spec.md`).
@@ -40,6 +41,7 @@ of CLI concerns.
 | `pkg/ufs/bmap.go` | Format 1: block mapping through the indirect blocks |
 | `pkg/ufs/alloc.go` | Format 1: block/inode allocation, free chain management |
 | `pkg/ufs/timev.go` | Dual-format timestamp (V1 sec+usec / V2 time64) |
+| `pkg/ufs/convert.go` | `convert`: a format 1 image into a new format 2 image (names unchanged, owners through passwd/group files, times, hard links, symbolic links) |
 | `pkg/ufs/ffs*.go` | Format 2: superblock and cylinder groups (`ffs.go`, `ffscg.go`), allocation, inodes, block mapping, directories, operations, mkfs |
 | `pkg/ebcdic/ebcdic.go` | IBM-1047 and CP037 translation tables and conversion functions |
 | `doc/ufsdisk-spec.md` | **Authoritative** on-disk format specification |

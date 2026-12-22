@@ -49,7 +49,18 @@ ufsd-utils mkdir httpd-web.img:/newdir
 ufsd-utils rm  httpd-web.img:/oldfile.txt
 ufsd-utils mv  httpd-web.img:/old.html httpd-web.img:/new.html
 ufsd-utils ln -s index.html httpd-web.img:/default.html
+
+# Copy a format 1 image into a new format 2 image
+ufsd-utils convert --passwd passwd --group group old.img new.img
 ```
+
+`convert` keeps every name, file, symbolic link and hard link. Format 1 names
+the owner of a file, format 2 numbers it, so the names are looked up in a
+`passwd` file (user names) and a `group` file (group names); `--nobody` maps
+names that are in neither to 65534. A file without an owner becomes owned by
+root. Times are converted; one after January 2038 does not fit and becomes the
+last second of 2038. The old image is not changed and the new one must not
+exist.
 
 ## Disk Format
 

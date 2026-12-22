@@ -55,6 +55,8 @@ func main() {
 		cmdMv(os.Args[2:])
 	case "ln":
 		cmdLn(os.Args[2:])
+	case "convert":
+		cmdConvert(os.Args[2:])
 	case "upload":
 		cmdUpload(os.Args[2:])
 	case "version":
@@ -85,6 +87,7 @@ Commands:
   rmdir    Remove empty directory from image
   mv       Rename or move a file or directory inside an image
   ln       Create a symbolic link in an image (ln -s)
+  convert  Copy a format 1 image into a new format 2 image
   upload   Upload image to MVS dataset via zOSMF API
   version  Show version
   help     Show this help
@@ -101,6 +104,7 @@ Examples:
   ufsd-utils cat    httpd-web.img:/index.html
   ufsd-utils mv     httpd-web.img:/old.html httpd-web.img:/new.html
   ufsd-utils ln -s  index.html httpd-web.img:/default.html
+  ufsd-utils convert --passwd passwd --group group old.img new.img
 `)
 }
 
@@ -794,6 +798,125 @@ func cmdLn(args []string) {
 		die("%v", err)
 	}
 	fmt.Printf("  %s -> %s\n", imgPath, target)
+}
+
+// --- convert ---
+
+func cmdConvert(args []string) {
+	fs := flag.NewFlagSet("convert", flag.ExitOnError)
+	passwd := fs.String("passwd", "", "passwd file (name:x:uid:gid:...) that maps the owner names to uids")
+	group := fs.String("group", "", "group file (name:x:gid:...) that maps the group names to gids")
+	nobody := fs.Bool("nobody", false, "map names that are in no file to uid and gid 65534 instead of failing")
+	size := fs.String("size", "", "size of the new image (default: the size of the old one)")
+	blksize := fs.Uint("blksize", 0, "block size of the new image: 4096 (default) or 8192")
+	fragsize := fs.Uint("fragsize", 0, "fragment size of the new image (default 1024)")
+	bpi := fs.Uint("bytes-per-inode", 0, "one inode per this many bytes (default: 8192, fewer if the old image needs more inodes)")
+	cgsize := fs.String("cg-size", "", "size of a cylinder group (default 16M)")
+
+	fs.Usage = func() {
+		fmt.Print(`Usage: ufsd-utils convert [options] <old-image> <new-image>
+
+Copy a format 1 image into a new format 2 image: the same tree with the same
+names, file contents, symbolic links, hard links and permissions. The old
+image is not changed. The new image must not exist.
+
+Format 1 names the owner and the group of a file; format 2 numbers them. The
+names are looked up in the passwd file (as user names, without regard to
+case) and the group file. A group name that the group file does not know is
+looked up in the passwd file too. A file without an owner or group (as made by
+"create" without --owner) becomes owned by root. A name that no file knows
+makes the conversion fail, naming every such name, unless --nobody is given.
+
+Times are converted to seconds and nanoseconds; a time later than January
+2038 does not fit and becomes the last second of 2038.
+
+Options:
+`)
+		fs.PrintDefaults()
+	}
+	fs.Parse(reorderArgs(args))
+	if fs.NArg() != 2 {
+		fs.Usage()
+		os.Exit(1)
+	}
+
+	var opts ufs.ConvertOptions
+	if *passwd != "" {
+		f, err := os.Open(*passwd)
+		if err != nil {
+			die("%v", err)
+		}
+		opts.Passwd, err = ufs.ParsePasswd(f)
+		f.Close()
+		if err != nil {
+			die("%s: %v", *passwd, err)
+		}
+	}
+	if *group != "" {
+		f, err := os.Open(*group)
+		if err != nil {
+			die("%v", err)
+		}
+		opts.Group, err = ufs.ParseGroup(f)
+		f.Close()
+		if err != nil {
+			die("%s: %v", *group, err)
+		}
+	}
+	opts.Nobody = *nobody
+	if *size != "" {
+		n, err := parseSize(*size)
+		if err != nil {
+			die("invalid --size: %v", err)
+		}
+		opts.Size = n
+	}
+	opts.Create.BlockSize = uint32(*blksize)
+	opts.Create.FragSize = uint32(*fragsize)
+	opts.Create.BytesPerInode = uint32(*bpi)
+	if *cgsize != "" {
+		n, err := parseSize(*cgsize)
+		if err != nil || n > 1<<30 {
+			die("invalid --cg-size %q", *cgsize)
+		}
+		opts.Create.GroupSize = uint32(n)
+	}
+
+	oldPath, newPath := fs.Arg(0), fs.Arg(1)
+	if f, err := ufs.Detect(oldPath); err != nil {
+		die("%v", err)
+	} else if f != ufs.Format1 {
+		die("%s is a %v image; convert reads format 1", oldPath, f)
+	}
+	src, err := ufs.Open(oldPath, true)
+	if err != nil {
+		die("%v", err)
+	}
+	defer src.Close()
+
+	fmt.Printf("Converting %s to %s\n", oldPath, newPath)
+	res, err := ufs.Convert(src, newPath, opts)
+	if err != nil {
+		die("%v", err)
+	}
+	g := res.Geometry
+	fmt.Printf("  Directories:     %d\n", res.Dirs)
+	fmt.Printf("  Files:           %d (%d bytes)\n", res.Files, res.Bytes)
+	fmt.Printf("  Symbolic links:  %d\n", res.Symlinks)
+	fmt.Printf("  Hard links:      %d\n", res.HardLinks)
+	fmt.Printf("  New image:       %.2f MB, %d cylinder groups, %d inodes (%d free)\n",
+		float64(res.Size)/1048576.0, g.Groups, uint64(g.Groups)*uint64(g.InodesPerGroup), g.FreeInodes)
+	if len(res.ToNobody) > 0 {
+		fmt.Printf("  Mapped to nobody (65534): %s\n", strings.Join(res.ToNobody, ", "))
+	}
+	if res.TimesClamped > 0 {
+		fmt.Printf("  Warning: %d times after January 2038 became 2038-01-19 03:14:07 UTC\n", res.TimesClamped)
+	}
+	for _, sk := range res.Skipped {
+		fmt.Fprintf(os.Stderr, "  warning: not converted: %s\n", sk)
+	}
+	printUploadHint(newPath)
+	fmt.Println("Done.")
 }
 
 // --- helpers ---
