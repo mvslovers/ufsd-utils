@@ -113,12 +113,18 @@ func die(format string, args ...any) {
 
 func cmdCreate(args []string) {
 	fs := flag.NewFlagSet("create", flag.ExitOnError)
+	format := fs.Int("format", 2, "Disk format: 2 (UFS1, the default) or 1 (UFS370 of UFSD 1.x)")
 	size := fs.String("size", "10M", "Image size (e.g. 1M, 10M, 200M, 1G, 1MB)")
-	blksize := fs.Uint("blksize", ufs.DefaultBlockSize, "Block size: 512, 1024, 2048, 4096 or 8192")
+	blksize := fs.Uint("blksize", ufs.DefaultBlockSize, "Block size: 512 to 8192 for format 1, 4096 or 8192 for format 2")
 	fs.UintVar(blksize, "blocksize", ufs.DefaultBlockSize, "Block size (alias for --blksize)")
-	inodePct := fs.Float64("inodes", 10.0, "Percentage of blocks for inodes")
-	owner := fs.String("owner", "", "Root directory owner (default: none — the filesystem is unowned)")
-	group := fs.String("group", "", "Root directory group (default: none)")
+	inodePct := fs.Float64("inodes", 10.0, "Format 1: percentage of blocks for inodes (1 to 50)")
+	owner := fs.String("owner", "", "Format 1: root directory owner (default: none — the filesystem is unowned)")
+	group := fs.String("group", "", "Format 1: root directory group (default: none)")
+	uid := fs.Uint("uid", 0, "Format 2: uid of the root directory")
+	gid := fs.Uint("gid", 0, "Format 2: gid of the root directory")
+	fragsize := fs.Uint("fragsize", 0, "Format 2: fragment size (default 1024)")
+	bpi := fs.Uint("bytes-per-inode", 0, "Format 2: one inode per this many bytes (default 8192)")
+	cgsize := fs.String("cg-size", "", "Format 2: size of a cylinder group (default 16M)")
 
 	fs.Usage = func() {
 		fmt.Print("Usage: ufsd-utils create [options] <image-file>\n\n")
@@ -132,6 +138,25 @@ func cmdCreate(args []string) {
 	}
 	path := fs.Arg(0)
 
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if *format != 1 && *format != 2 {
+		die("invalid --format %d (1 or 2)", *format)
+	}
+	if *format == 2 {
+		for _, n := range []string{"inodes", "owner", "group"} {
+			if set[n] {
+				die("--%s belongs to format 1; format 2 stores numbers (--uid, --gid) and sizes its inodes with --bytes-per-inode", n)
+			}
+		}
+	} else {
+		for _, n := range []string{"uid", "gid", "fragsize", "bytes-per-inode", "cg-size"} {
+			if set[n] {
+				die("--%s belongs to format 2", n)
+			}
+		}
+	}
+
 	// No owner unless one was asked for (mvslovers/ufsd#62). Deriving it
 	// from the OS user made the image depend on who ran the tool, which
 	// is exactly what UFSFMT dropped when it removed the ACEE lookup, and
@@ -141,29 +166,64 @@ func cmdCreate(args []string) {
 	if err != nil {
 		die("invalid --size: %v", err)
 	}
+	opts := ufs.CreateOptions{
+		Format:        ufs.Format(*format),
+		BlockSize:     uint32(*blksize),
+		InodePct:      *inodePct,
+		Owner:         *owner,
+		Group:         *group,
+		UID:           uint32(*uid),
+		GID:           uint32(*gid),
+		FragSize:      uint32(*fragsize),
+		BytesPerInode: uint32(*bpi),
+	}
+	if *cgsize != "" {
+		n, err := parseSize(*cgsize)
+		if err != nil || n > 1<<30 {
+			die("invalid --cg-size %q", *cgsize)
+		}
+		opts.GroupSize = uint32(n)
+	}
 
-	fmt.Printf("Creating %s (%s, blksize=%d, inodes=%.1f%%)\n",
-		path, *size, *blksize, *inodePct)
+	if *format == 1 {
+		fmt.Printf("Creating %s (%s, format 1, blksize=%d, inodes=%.1f%%)\n",
+			path, *size, *blksize, *inodePct)
+	} else {
+		fmt.Printf("Creating %s (%s, format 2, blksize=%d)\n", path, *size, *blksize)
+	}
 
-	img, err := ufs.Create(path, sizeBytes, uint32(*blksize), *inodePct, *owner, *group)
+	img, err := ufs.CreateImage(path, sizeBytes, opts)
 	if err != nil {
 		die("%v", err)
 	}
 	defer img.Close()
 
-	sb := img.SB()
-	bs := img.BlkSize()
-	inodeBlocks := sb.DataBlockStart - ufs.IListSector
-	totalInodes := inodeBlocks * sb.InodesPerBlock
+	switch v := img.(type) {
+	case *ufs.Image:
+		sb := v.SB()
+		bs := v.BlkSize()
+		inodeBlocks := sb.DataBlockStart - ufs.IListSector
+		totalInodes := inodeBlocks * sb.InodesPerBlock
 
-	fmt.Printf("  Volume size:     %d blocks (%.2f MB)\n",
-		sb.VolumeSize, float64(sb.VolumeSize)*float64(bs)/1048576.0)
-	fmt.Printf("  Block size:      %d bytes\n", bs)
-	fmt.Printf("  Inode blocks:    %d (%d inodes)\n", inodeBlocks, totalInodes)
-	fmt.Printf("  Data blocks:     %d (free: %d)\n",
-		sb.VolumeSize-sb.DataBlockStart, sb.TotalFreeBlock)
-	fmt.Printf("  Root owner:      %s/%s\n", ownerText(*owner), ownerText(*group))
-	fmt.Println("  Format:          UFS370 v1 (time64 timestamps)")
+		fmt.Printf("  Volume size:     %d blocks (%.2f MB)\n",
+			sb.VolumeSize, float64(sb.VolumeSize)*float64(bs)/1048576.0)
+		fmt.Printf("  Block size:      %d bytes\n", bs)
+		fmt.Printf("  Inode blocks:    %d (%d inodes)\n", inodeBlocks, totalInodes)
+		fmt.Printf("  Data blocks:     %d (free: %d)\n",
+			sb.VolumeSize-sb.DataBlockStart, sb.TotalFreeBlock)
+		fmt.Printf("  Root owner:      %s/%s\n", ownerText(*owner), ownerText(*group))
+		fmt.Println("  Format:          UFS370 v1 (time64 timestamps)")
+	case *ufs.Image2:
+		g := v.Geometry()
+		fmt.Printf("  Volume size:     %d blocks (%.2f MB)\n",
+			g.Fragments*uint64(g.FragSize)/uint64(g.BlockSize), float64(g.Fragments)*float64(g.FragSize)/1048576.0)
+		fmt.Printf("  Block size:      %d bytes, fragment size %d bytes\n", g.BlockSize, g.FragSize)
+		fmt.Printf("  Cylinder groups: %d of %d blocks, %d inodes each\n",
+			g.Groups, g.FragsPerGroup/(g.BlockSize/g.FragSize), g.InodesPerGroup)
+		fmt.Printf("  Free:            %d blocks, %d fragments, %d inodes\n", g.FreeBlocks, g.FreeFrags, g.FreeInodes)
+		fmt.Printf("  Root owner:      uid %d, gid %d\n", *uid, *gid)
+		fmt.Println("  Format:          UFS1 (format 2), big-endian")
+	}
 	printUploadHint(path)
 	fmt.Println("Done.")
 }
@@ -180,12 +240,22 @@ func cmdInfo(args []string) {
 		os.Exit(1)
 	}
 
-	img, err := ufs.Open(fs.Arg(0), true)
+	img, err := ufs.OpenFS(fs.Arg(0), true)
 	if err != nil {
 		die("%v", err)
 	}
 	defer img.Close()
 
+	switch v := img.(type) {
+	case *ufs.Image:
+		infoFormat1(fs.Arg(0), v)
+	case *ufs.Image2:
+		infoFormat2(fs.Arg(0), v)
+	}
+	printUploadHint(fs.Arg(0))
+}
+
+func infoFormat1(path string, img *ufs.Image) {
 	boot := img.Boot()
 	ext := img.BootExtension()
 	sb := img.SB()
@@ -199,8 +269,8 @@ func cmdInfo(args []string) {
 	freeBlocks := sb.TotalFreeBlock
 	usedBlocks := dataBlocks - freeBlocks
 
-	fmt.Printf("Image:           %s\n", fs.Arg(0))
-	fmt.Printf("Format:          UFS370 v%d\n", ext.Version)
+	fmt.Printf("Image:           %s\n", path)
+	fmt.Printf("Format:          1 (UFS370 v%d)\n", ext.Version)
 	fmt.Printf("Block size:      %d bytes\n", blk)
 	fmt.Printf("Boot type:       %d (check: 0x%04X)\n", boot.Type, boot.Check)
 
@@ -239,8 +309,46 @@ func cmdInfo(args []string) {
 			fmt.Printf("Root mtime:      %s\n", root.MTime.ToGo().UTC().Format("2006-01-02 15:04:05 UTC"))
 		}
 	}
+}
 
-	printUploadHint(fs.Arg(0))
+func infoFormat2(path string, img *ufs.Image2) {
+	g := img.Geometry()
+	blocks := g.Fragments * uint64(g.FragSize) / uint64(g.BlockSize)
+	dataFrags := g.DataFrags
+	freeFrags := g.FreeBlocks*uint64(g.BlockSize/g.FragSize) + g.FreeFrags
+	totalInodes := uint64(g.Groups) * uint64(g.InodesPerGroup)
+
+	fmt.Printf("Image:           %s\n", path)
+	fmt.Printf("Format:          2 (UFS1, big-endian)\n")
+	fmt.Printf("Block size:      %d bytes, fragment size %d bytes\n", g.BlockSize, g.FragSize)
+	if g.Label != "" {
+		fmt.Printf("Label:           %s\n", g.Label)
+	}
+	fmt.Printf("Written:         %s\n", g.Created.UTC().Format("2006-01-02 15:04:05 UTC"))
+	fmt.Println()
+	fmt.Printf("Volume size:     %d blocks (%.2f MB)\n",
+		blocks, float64(g.Fragments)*float64(g.FragSize)/1048576.0)
+	fmt.Printf("Cylinder groups: %d of %d blocks (%.2f MB)\n", g.Groups,
+		g.FragsPerGroup/(g.BlockSize/g.FragSize),
+		float64(g.FragsPerGroup)*float64(g.FragSize)/1048576.0)
+	fmt.Printf("Data space:      %d fragments, %d free (%.1f%% used)\n",
+		dataFrags, freeFrags, float64(dataFrags-freeFrags)*100.0/float64(dataFrags))
+	fmt.Printf("Free:            %d blocks, %d single fragments\n", g.FreeBlocks, g.FreeFrags)
+	fmt.Printf("Inodes:          %d total, %d used, %d free (%.1f%% used)\n",
+		totalInodes, totalInodes-g.FreeInodes, g.FreeInodes,
+		float64(totalInodes-g.FreeInodes)*100.0/float64(totalInodes))
+	fmt.Printf("Directories:     %d\n", g.Dirs)
+	fmt.Printf("Reserved:        %d%% (not enforced by this tool)\n", g.MinFree)
+
+	if root, err := img.Stat(ufs.InodeRoot); err == nil {
+		fmt.Println()
+		fmt.Printf("Root inode:      %d\n", ufs.InodeRoot)
+		fmt.Printf("Root owner:      uid %d, gid %d\n", root.UID, root.GID)
+		fmt.Printf("Root mode:       %04o\n", root.Mode&0xFFF)
+		fmt.Printf("Root nlink:      %d\n", root.NLink)
+		fmt.Printf("Root size:       %d bytes\n", root.Size)
+		fmt.Printf("Root mtime:      %s\n", root.MTime.UTC().Format("2006-01-02 15:04:05 UTC"))
+	}
 }
 
 // --- ls ---
@@ -262,7 +370,7 @@ func cmdLs(args []string) {
 		dirPath = fs.Arg(1)
 	}
 
-	img, err := ufs.Open(imgPath, true)
+	img, err := ufs.OpenFS(imgPath, true)
 	if err != nil {
 		die("%v", err)
 	}
@@ -273,38 +381,33 @@ func cmdLs(args []string) {
 		die("path %q: %v", dirPath, err)
 	}
 
-	entries, err := img.ReadDir(dirIno)
+	entries, err := img.List(dirIno)
 	if err != nil {
 		die("%v", err)
 	}
 
 	for _, de := range entries {
-		name := de.NameString()
+		name := de.Name
 		if !*long {
 			fmt.Println(name)
 			continue
 		}
 
-		di, err := img.ReadInode(de.InodeNumber)
+		st, err := img.Stat(de.Ino)
 		if err != nil {
 			fmt.Printf("??????????  ? ?        ?               ? %s\n", name)
 			continue
 		}
 
-		modeStr := formatMode(di.Mode)
-		owner := ebcdic.Decode(di.Owner[:])
-		group := ebcdic.Decode(di.Group[:])
-		mtime := di.MTime.ToGo()
-
-		if di.Mode&ufs.IFMT == ufs.IFLNK {
-			if target, err := img.ReadLink(de.InodeNumber); err == nil {
+		if st.IsSymlink() {
+			if target, err := img.ReadLink(de.Ino); err == nil {
 				name += " -> " + ebcdic.Decode(target)
 			}
 		}
 
 		fmt.Printf("%s %3d %-8s %-8s %10d %s %s\n",
-			modeStr, di.NLink, owner, group, di.FileSize,
-			mtime.UTC().Format("2006 Jan 02 15:04"), name)
+			formatMode(st.Mode), st.NLink, st.Owner, st.Group, st.Size,
+			st.MTime.UTC().Format("2006 Jan 02 15:04"), name)
 	}
 }
 
@@ -370,7 +473,7 @@ Options:
 }
 
 func cpHostToImage(hostPath, imgFile, imgPath string, recursive, textMode, binaryMode bool) {
-	img, err := ufs.Open(imgFile, false)
+	img, err := ufs.OpenFS(imgFile, false)
 	if err != nil {
 		die("%v", err)
 	}
@@ -410,7 +513,7 @@ func cpHostToImage(hostPath, imgFile, imgPath string, recursive, textMode, binar
 	fmt.Printf("  %s -> %s:%s (%d bytes)\n", hostPath, img.Path(), imgPath, len(data))
 }
 
-func cpDirToImage(img *ufs.Image, hostDir, imgDir string, textMode, binaryMode bool, indent string) {
+func cpDirToImage(img ufs.FS, hostDir, imgDir string, textMode, binaryMode bool, indent string) {
 	entries, err := os.ReadDir(hostDir)
 	if err != nil {
 		die("read dir %s: %v", hostDir, err)
@@ -464,7 +567,7 @@ func cpDirToImage(img *ufs.Image, hostDir, imgDir string, textMode, binaryMode b
 }
 
 func cpImageToHost(imgFile, imgPath, hostPath string, textMode, binaryMode bool) {
-	img, err := ufs.Open(imgFile, true)
+	img, err := ufs.OpenFS(imgFile, true)
 	if err != nil {
 		die("%v", err)
 	}
@@ -505,7 +608,7 @@ func cmdCat(args []string) {
 
 	imgFile, imgPath := parseImagePath(fs.Arg(0))
 
-	img, err := ufs.Open(imgFile, true)
+	img, err := ufs.OpenFS(imgFile, true)
 	if err != nil {
 		die("%v", err)
 	}
@@ -543,7 +646,7 @@ func cmdMkdir(args []string) {
 
 	imgFile, imgPath := parseImagePath(fs.Arg(0))
 
-	img, err := ufs.Open(imgFile, false)
+	img, err := ufs.OpenFS(imgFile, false)
 	if err != nil {
 		die("%v", err)
 	}
@@ -575,7 +678,7 @@ func cmdRm(args []string) {
 
 	imgFile, imgPath := parseImagePath(fs.Arg(0))
 
-	img, err := ufs.Open(imgFile, false)
+	img, err := ufs.OpenFS(imgFile, false)
 	if err != nil {
 		die("%v", err)
 	}
@@ -606,7 +709,7 @@ func cmdRmdir(args []string) {
 
 	imgFile, imgPath := parseImagePath(fs.Arg(0))
 
-	img, err := ufs.Open(imgFile, false)
+	img, err := ufs.OpenFS(imgFile, false)
 	if err != nil {
 		die("%v", err)
 	}
@@ -642,7 +745,7 @@ func cmdMv(args []string) {
 		die("cannot move between two images")
 	}
 
-	img, err := ufs.Open(srcImg, false)
+	img, err := ufs.OpenFS(srcImg, false)
 	if err != nil {
 		die("%v", err)
 	}
@@ -650,7 +753,7 @@ func cmdMv(args []string) {
 
 	// Into an existing directory, like mv(1).
 	if ino, err := img.ResolvePath(dstPath); err == nil {
-		if di, err := img.ReadInode(ino); err == nil && di.Mode&ufs.IFMT == ufs.IFDIR {
+		if st, err := img.Stat(ino); err == nil && st.IsDir() {
 			dstPath = strings.TrimRight(dstPath, "/") + "/" + filepath_base(srcPath)
 		}
 	}
@@ -681,7 +784,7 @@ func cmdLn(args []string) {
 		die("the link name must be an image path (image.img:/path)")
 	}
 
-	img, err := ufs.Open(imgFile, false)
+	img, err := ufs.OpenFS(imgFile, false)
 	if err != nil {
 		die("%v", err)
 	}
