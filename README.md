@@ -7,11 +7,23 @@ Create, inspect, and manipulate the filesystem images used by the
 (Hercules). Two disk formats are supported:
 
 - **Format 2** (the default since 2.0.0): the 4.4BSD fast file system in its
-  UFS1 form, big-endian. Names up to 255 characters, numeric owners, fragments,
-  symbolic links. NetBSD's `makefs` writes it and `fsck_ffs` checks it.
+  UFS1 form, big-endian. Names up to 255 characters, numeric owners, fragments.
+  NetBSD's `makefs` writes it and `fsck_ffs` checks it.
 - **Format 1**: the UFS370 layout of UFSD 1.x.
 
 The commands find out the format of an image themselves.
+
+**UFSD 1.x mounts format 1 only.** `create` writes format 2 unless you give
+`--format 1`, so write `--format 1` for an image that UFSD 1.x has to mount.
+UFSD 2.0.0 and later mount format 2. UFSD before 1.7.0 also reads format 1
+only up to the single indirect blocks and 16 directory blocks. The
+[User's Guide](docs/user-guide.md) explains how to choose.
+
+## Documentation
+
+The [User's Guide](docs/user-guide.md) is organised by task: create an image,
+look at it, fill it, change it, convert a format 1 image to format 2, upload it
+to MVS. It has the limits of both formats and the messages you may see.
 
 ## Install
 
@@ -60,7 +72,9 @@ the owner of a file, format 2 numbers it, so the names are looked up in a
 names that are in neither to 65534. A file without an owner becomes owned by
 root. Times are converted; one after January 2038 does not fit and becomes the
 last second of 2038. The old image is not changed and the new one must not
-exist.
+exist. `convert` does not write `/etc/passwd` or `/etc/group` into the new
+image; the two files only number the owners. See the
+[User's Guide](docs/user-guide.md#convert-a-format-1-image-to-format-2).
 
 ## Disk Format
 
@@ -72,7 +86,10 @@ size, short symbolic links in the inode. See `doc/testing.md` for how it is
 checked.
 
 **Format 1** is a Unix V7-style filesystem adapted for MVS 3.8j; the
-specification is in [doc/ufsdisk-spec.md](doc/ufsdisk-spec.md):
+specification is in [doc/ufsdisk-spec.md](doc/ufsdisk-spec.md). The ufsd
+repository keeps a newer text,
+[internals/ufsdisk-spec.md](https://github.com/mvslovers/ufsd/blob/main/internals/ufsdisk-spec.md)
+(version 1.2), with notes on what UFSD itself reads and writes:
 
 - Block sizes: 512, 1024, 2048, 4096 or 8192 bytes (default 4096); any other value is refused, because UFSD does not mount it
 - 128-byte inodes with EBCDIC strings and dual-format timestamps
@@ -84,9 +101,10 @@ specification is in [doc/ufsdisk-spec.md](doc/ufsdisk-spec.md):
 
 ```
 cmd/ufsd-utils/     CLI entry point
-pkg/ufs/            UFS370 format library (reusable)
+pkg/ufs/            Format 1 and format 2 library (reusable)
 pkg/ebcdic/         EBCDIC ↔ ASCII conversion
-doc/                Format specification
+docs/               User's Guide
+doc/                Format 1 specification, how the tests are run
 ```
 
 ## Related Projects
