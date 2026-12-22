@@ -306,13 +306,17 @@ func (img *Image) ReadDir(dirIno uint32) ([]DirEntry, error) {
 	var entries []DirEntry
 	buf := make([]byte, img.blkSize)
 	nde := img.blkSize / DirentSize
-	nblocks := (di.FileSize + img.blkSize - 1) / img.blkSize
+	nblocks := (uint64(di.FileSize) + uint64(img.blkSize) - 1) / uint64(img.blkSize)
 
-	for i := uint32(0); i < NAddrDirect && i < nblocks; i++ {
-		if di.Addr[i] == 0 {
+	for i := uint64(0); i < nblocks; i++ {
+		sector, err := img.bmap(di, i)
+		if err != nil {
+			return nil, err
+		}
+		if sector == 0 {
 			continue
 		}
-		if err := img.ReadSector(di.Addr[i], buf); err != nil {
+		if err := img.ReadSector(sector, buf); err != nil {
 			continue
 		}
 		for j := uint32(0); j < nde; j++ {

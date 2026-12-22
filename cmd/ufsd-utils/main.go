@@ -51,6 +51,10 @@ func main() {
 		cmdRm(os.Args[2:])
 	case "rmdir":
 		cmdRmdir(os.Args[2:])
+	case "mv":
+		cmdMv(os.Args[2:])
+	case "ln":
+		cmdLn(os.Args[2:])
 	case "upload":
 		cmdUpload(os.Args[2:])
 	case "version":
@@ -79,6 +83,8 @@ Commands:
   mkdir    Create directory in image
   rm       Remove file or directory from image
   rmdir    Remove empty directory from image
+  mv       Rename or move a file or directory inside an image
+  ln       Create a symbolic link in an image (ln -s)
   upload   Upload image to MVS dataset via zOSMF API
   version  Show version
   help     Show this help
@@ -93,6 +99,8 @@ Examples:
   ufsd-utils cp -r  ./webroot/   httpd-web.img:/
   ufsd-utils cp     httpd-web.img:/index.html ./out.html
   ufsd-utils cat    httpd-web.img:/index.html
+  ufsd-utils mv     httpd-web.img:/old.html httpd-web.img:/new.html
+  ufsd-utils ln -s  index.html httpd-web.img:/default.html
 `)
 }
 
@@ -287,6 +295,12 @@ func cmdLs(args []string) {
 		owner := ebcdic.Decode(di.Owner[:])
 		group := ebcdic.Decode(di.Group[:])
 		mtime := di.MTime.ToGo()
+
+		if di.Mode&ufs.IFMT == ufs.IFLNK {
+			if target, err := img.ReadLink(de.InodeNumber); err == nil {
+				name += " -> " + ebcdic.Decode(target)
+			}
+		}
 
 		fmt.Printf("%s %3d %-8s %-8s %10d %s %s\n",
 			modeStr, di.NLink, owner, group, di.FileSize,
@@ -602,6 +616,81 @@ func cmdRmdir(args []string) {
 		die("%v", err)
 	}
 	fmt.Printf("  removed %s\n", imgPath)
+}
+
+// --- mv ---
+
+func cmdMv(args []string) {
+	fs := flag.NewFlagSet("mv", flag.ExitOnError)
+	fs.Usage = func() {
+		fmt.Print("Usage: ufsd-utils mv <image:/source> <image:/destination>\n\n" +
+			"Both paths are in the same image. If the destination is an existing\n" +
+			"directory, the source is moved into it.\n")
+	}
+	fs.Parse(reorderArgs(args))
+
+	if fs.NArg() != 2 {
+		fs.Usage()
+		os.Exit(1)
+	}
+	srcImg, srcPath := parseImgPath(fs.Arg(0))
+	dstImg, dstPath := parseImgPath(fs.Arg(1))
+	if srcImg == "" || dstImg == "" {
+		die("source and destination must be image paths (image.img:/path)")
+	}
+	if srcImg != dstImg {
+		die("cannot move between two images")
+	}
+
+	img, err := ufs.Open(srcImg, false)
+	if err != nil {
+		die("%v", err)
+	}
+	defer img.Close()
+
+	// Into an existing directory, like mv(1).
+	if ino, err := img.ResolvePath(dstPath); err == nil {
+		if di, err := img.ReadInode(ino); err == nil && di.Mode&ufs.IFMT == ufs.IFDIR {
+			dstPath = strings.TrimRight(dstPath, "/") + "/" + filepath_base(srcPath)
+		}
+	}
+	if err := img.Rename(srcPath, dstPath); err != nil {
+		die("%v", err)
+	}
+	fmt.Printf("  %s -> %s\n", srcPath, dstPath)
+}
+
+// --- ln ---
+
+func cmdLn(args []string) {
+	fs := flag.NewFlagSet("ln", flag.ExitOnError)
+	symbolic := fs.Bool("s", false, "Make a symbolic link (the only kind supported)")
+	fs.Usage = func() {
+		fmt.Print("Usage: ufsd-utils ln -s <target> <image:/linkname>\n\n" +
+			"The target is stored as given; it need not exist.\n")
+	}
+	fs.Parse(reorderArgs(args))
+
+	if fs.NArg() != 2 || !*symbolic {
+		fs.Usage()
+		os.Exit(1)
+	}
+	target := fs.Arg(0)
+	imgFile, imgPath := parseImgPath(fs.Arg(1))
+	if imgFile == "" {
+		die("the link name must be an image path (image.img:/path)")
+	}
+
+	img, err := ufs.Open(imgFile, false)
+	if err != nil {
+		die("%v", err)
+	}
+	defer img.Close()
+
+	if err := img.Symlink(ebcdic.Encode(target, 0), imgPath); err != nil {
+		die("%v", err)
+	}
+	fmt.Printf("  %s -> %s\n", imgPath, target)
 }
 
 // --- helpers ---

@@ -32,12 +32,13 @@ ufsd-utils info httpd-web.img
 ufsd-utils ls httpd-web.img /
 ufsd-utils ls -l httpd-web.img /
 
-# (coming soon)
 ufsd-utils cp  ./webroot/index.html httpd-web.img:/index.html
 ufsd-utils cp  -r ./webroot/css/    httpd-web.img:/css/
 ufsd-utils cat httpd-web.img:/index.html
 ufsd-utils mkdir httpd-web.img:/newdir
 ufsd-utils rm  httpd-web.img:/oldfile.txt
+ufsd-utils mv  httpd-web.img:/old.html httpd-web.img:/new.html
+ufsd-utils ln -s index.html httpd-web.img:/default.html
 ```
 
 ## Disk Format

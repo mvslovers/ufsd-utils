@@ -6,8 +6,9 @@ off-host image provisioning — the alternative to MVS batch FORMAT jobs.
 
 ## Current Status
 
-**Early development.** Core functionality works (create, info, ls, cp, cat, mkdir).
-Missing: rm, indirect block support, fsck, comprehensive tests.
+**Early development.** Core functionality works (create, info, ls, cp, cat,
+mkdir, rm, rmdir, mv, ln -s). Files and directories use direct, single, double
+and triple indirect blocks.
 
 ## Architecture
 
@@ -49,11 +50,10 @@ Key facts:
 
 ## Known Limitations
 
-- **Single indirect supported** — `CreateFile`/`ReadFileData` support
-  addr[0..15] (direct) + addr[16] (single indirect), up to ~4 MB at 4096.
-  Double/triple indirect addressing (addr[17..18]) is not yet implemented.
 - **No overwrite** — `CreateFile` fails if the name already exists
-- **No fsck** — no consistency checker yet
+- **No fsck** — no consistency checker yet (the tests carry their own,
+  `fsck1` in `pkg/ufs/check_test.go`)
+- A format 1 file is at most 4 GiB - 1 (32-bit size in the inode)
 
 ## CLI Commands
 
