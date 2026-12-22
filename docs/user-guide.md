@@ -98,7 +98,7 @@ own inodes. The options of format 2 are:
 | Option | Default | Meaning |
 |---|---|---|
 | `--blksize N` | 4096 | Block size, 4096 or 8192. `--blocksize` is a synonym. |
-| `--fragsize N` | 1024 | Fragment size, a power of two from 512 up to the block size, at most 8 fragments to a block. |
+| `--fragsize N` | 1024 | Fragment size, a power of two from 512 up to the block size, at most 8 fragments to a block. With 4096-byte blocks the smallest is 512, with 8192-byte blocks it is 1024 (block size / 8). |
 | `--bytes-per-inode N` | 8192 | One inode for this many bytes. A smaller number gives more inodes. |
 | `--cg-size N` | 16M | Size of a cylinder group. At least twice the block size, at most 1G. |
 | `--uid N`, `--gid N` | 0, 0 | Owner and group of the root directory. |
@@ -139,6 +139,19 @@ Creating old.img (10M, format 1, blksize=4096, inodes=10.0%)
 
 A file or directory made later takes the owner and group of the directory it
 is made in.
+
+A format 1 image stores an owner or group name in 8 characters. A longer name
+is cut to 8 characters without a message: `create` prints the name you gave,
+`info` shows the stored one.
+
+```
+$ ufsd-utils create c.img --format 1 --size 8M --owner TOOLONGNAME1 --group STAFFGROUP12
+  ...
+  Root owner:      TOOLONGNAME1/STAFFGROUP12
+$ ufsd-utils info c.img
+  ...
+Root owner:      TOOLONGN
+```
 
 > **A defect** (ufsd-utils#29): `--inodes 0` is accepted. The first line prints
 > `inodes=0.0%`, but the image gets the default 10 percent.
@@ -355,6 +368,10 @@ $ ufsd-utils rm -r s.img:/web/img
   removed /web/img
 ```
 
+The two formats word the refusal of `rmdir` differently. A format 2 image says
+`error: "/web/css": directory is not empty`, as above. A format 1 image says
+`error: directory "/web/css" is not empty`.
+
 ## Convert a format 1 image to format 2
 
 You have a format 1 image, made earlier by UFSD or by ufsd-utils, and want it
@@ -557,7 +574,7 @@ UFSD documentation.
 | File size | 4 GiB - 1 | no limit but the size of the image |
 | Smallest image | 8 blocks; `create` says if it needs more | 8 blocks; `create` says if it needs more |
 | Largest image | not checked by ufsd-utils | 2^31 fragments (2 TB with 1024-byte fragments) |
-| Owner and group | names of up to 8 characters | 32-bit numbers |
+| Owner and group | names of up to 8 characters; a longer name is cut without a message | 32-bit numbers |
 | Time | no limit at 2038 | until 19 January 2038, 03:14:07 UTC |
 
 Both formats use direct, single, double and triple indirect blocks. UFSD before
@@ -574,10 +591,10 @@ Every error starts with `error:` and ends the command with the exit code 1.
 | `invalid inode percentage 90 (must be between 1 and 50)` | `--inodes` of format 1 is outside 1 to 50. |
 | `name too long: ... (104 > 59)` | A format 1 name is at most 59 characters. |
 | `... is a directory (use rm -r)` | `rm` needs `-r` for a directory. |
-| `... directory is not empty` | `rmdir` removes only an empty directory. |
+| `"/d": directory is not empty` (format 2), `directory "/d" is not empty` (format 1) | `rmdir` removes only an empty directory. |
 | `... belongs to format 1` / `... belongs to format 2` | An option of `create` that the chosen format does not know. |
 | `invalid block size 2048 for format 2 (must be 4096 or 8192)` | Format 2 blocks are 4096 or 8192 bytes. |
-| `invalid fragment size ...` | The fragment is a power of two from 512 up to the block size, with at most 8 to a block. |
+| `invalid fragment size 512 for block size 8192 (a power of two from 1024 to 8192)` | The fragment is a power of two from 512 up to the block size, with at most 8 to a block. |
 | `no uid or gid for ... ` | `convert` found names that neither file knows. Add them or use `--nobody`. |
 | `... is a format 2 (UFS1) image; convert reads format 1` | `convert` only reads format 1. |
 | `no space left on image ...` | The image is full. For `convert`, give `--size`. |
