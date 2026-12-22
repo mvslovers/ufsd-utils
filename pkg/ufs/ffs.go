@@ -169,6 +169,7 @@ type Image2 struct {
 	cs                 []byte // the cylinder group summary area, 16 bytes per group
 	cgs                []*cgroup
 	dirtyCS            bool
+	batch              bool // no write-back after every operation
 	now                func() time.Time
 }
 

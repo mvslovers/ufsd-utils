@@ -67,4 +67,8 @@ RUN mkdir -p /build/out && sh /build/fsck_ffs-linux/build.sh /build/netbsd /buil
   tools still finds a leaked or doubly used block.
 - `pkg/ufs/ffs_test.go`, `makefs_test.go`, `tools_test.go`: format 2 layouts,
   refusals, names, and the tests against the BSD tools.
+- `pkg/ufs/convert_test.go`: `convert` of format 1 images with files in every
+  indirect range, a hole, symbolic links, a hard link, owners, times and code
+  pages: every name byte for byte, every file, every owner mapped, every time
+  converted, the copy checked by `fsck_ffs` and written to.
 - `cmd/ufsd-utils/main_test.go`: the command line.

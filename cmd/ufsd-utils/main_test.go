@@ -132,3 +132,60 @@ func TestInfoOfNonImage(t *testing.T) {
 		t.Errorf("info of zeros:\n%s", out)
 	}
 }
+
+func TestConvertCommand(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old.img")
+	nw := filepath.Join(dir, "new.img")
+	run(t, false, "create", old, "--size", "6M", "--format", "1", "--owner", "IBMUSER", "--group", "STAFF")
+	run(t, false, "mkdir", "-p", old+":/web/css")
+	src := filepath.Join(dir, "index.html")
+	os.WriteFile(src, []byte("<html>\n</html>\n"), 0644)
+	run(t, false, "cp", src, old+":/web/index.html")
+	run(t, false, "ln", "-s", "index.html", old+":/web/default.html")
+
+	// no passwd file: the names are refused, and nothing is written
+	if out := run(t, true, "convert", old, nw); !strings.Contains(out, "owner IBMUSER") || !strings.Contains(out, "group STAFF") {
+		t.Errorf("convert without a passwd file:\n%s", out)
+	}
+	if _, err := os.Stat(nw); err == nil {
+		t.Fatal("a refused conversion left an image")
+	}
+
+	pw := filepath.Join(dir, "passwd")
+	gr := filepath.Join(dir, "group")
+	os.WriteFile(pw, []byte("ibmuser:x:1001:100::/u/ibmuser:/bin/sh\n"), 0644)
+	os.WriteFile(gr, []byte("staff:x:200:\n"), 0644)
+	out := run(t, false, "convert", "--passwd", pw, "--group", gr, old, nw)
+	for _, want := range []string{"Directories:     2", "Files:           1", "Symbolic links:  1", "Done."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("convert output lacks %q:\n%s", want, out)
+		}
+	}
+	if info := run(t, false, "info", nw); !strings.Contains(info, "Format:          2") || !strings.Contains(info, "uid 1001, gid 200") {
+		t.Errorf("info of the copy:\n%s", info)
+	}
+	ls := run(t, false, "ls", "-l", nw+":/web")
+	if !strings.Contains(ls, "default.html -> index.html") || !strings.Contains(ls, "1001") {
+		t.Errorf("ls -l of the copy:\n%s", ls)
+	}
+	if got := run(t, false, "cat", nw+":/web/index.html"); got != "<html>\n</html>\n" {
+		t.Errorf("cat of the copy = %q", got)
+	}
+
+	// refusals: existing destination, a format 2 source, missing arguments
+	if out := run(t, true, "convert", "--passwd", pw, "--group", gr, old, nw); !strings.Contains(out, "already exists") {
+		t.Errorf("existing destination:\n%s", out)
+	}
+	if out := run(t, true, "convert", "--passwd", pw, nw, filepath.Join(dir, "x.img")); !strings.Contains(out, "convert reads format 1") {
+		t.Errorf("format 2 source:\n%s", out)
+	}
+	run(t, true, "convert", old)
+	os.WriteFile(pw, []byte("broken\n"), 0644)
+	if out := run(t, true, "convert", "--passwd", pw, old, filepath.Join(dir, "y.img")); !strings.Contains(out, "line 1") {
+		t.Errorf("broken passwd file:\n%s", out)
+	}
+	if out := run(t, false, "convert", "--nobody", old, filepath.Join(dir, "z.img")); !strings.Contains(out, "65534") {
+		t.Errorf("--nobody:\n%s", out)
+	}
+}

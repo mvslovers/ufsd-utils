@@ -1,9 +1,16 @@
 package ufs
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
-// errNoSpace is returned when the image has no room left.
-var errNoSpace = fmt.Errorf("no space left on image")
+// errNoSpace is returned when the image has no room left, errNoInodes when
+// it has no inode left.
+var (
+	errNoSpace  = errors.New("no space left on image")
+	errNoInodes = errors.New("no free inodes")
+)
 
 // groupOf returns the group a fragment lies in and its offset in the group.
 func (f *Image2) groupOf(frag uint32) (uint32, uint32) {
@@ -183,7 +190,7 @@ func (f *Image2) allocInode(prefCg uint32, isDir bool) (uint32, error) {
 			return ino, nil
 		}
 	}
-	return 0, fmt.Errorf("no free inodes")
+	return 0, errNoInodes
 }
 
 // freeInode clears an inode and gives it back.
