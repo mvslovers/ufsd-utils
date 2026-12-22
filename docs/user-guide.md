@@ -39,14 +39,16 @@ image by itself; only `create` needs to be told.
 > set for the format 1 signature and refuses anything else with `UFSD044E ddname: NOT A
 > VALID UFS DISK (TYPE=xxxx)`. An image made with the default `create` is a format 2
 > image, so UFSD 1.x cannot mount it. For UFSD 1.x write `create --format 1`.
-> Format 2 is meant for UFSD 2.0.0, which is not released yet.
+> UFSD 2.0.0 and later mount format 2.
 
-> **UFSD 1.x reads less than ufsd-utils writes in format 1.** ufsd-utils uses
-> all of the format: double and triple indirect blocks, and directories of more
-> than 16 blocks. UFSD 1.x follows only the direct and the single indirect
-> blocks. It cuts a file after about 4 MB (4096-byte blocks) and does not read a
-> directory past 16 blocks (1024 entries at 4096 bytes). Keep files and
-> directories of a format 1 image for UFSD 1.x below these sizes.
+> **UFSD before 1.7.0 reads less than ufsd-utils writes in format 1.**
+> ufsd-utils uses all of the format: double and triple indirect blocks, and
+> directories of more than 16 blocks. UFSD before 1.7.0 follows only the direct
+> and the single indirect blocks. It cuts a file after about 4 MB (4096-byte
+> blocks) and does not read a directory past 16 blocks (1024 entries at 4096
+> bytes). Keep files and directories of a format 1 image for such a UFSD below
+> these sizes. UFSD 1.7.0 adds double indirect blocks and larger directories;
+> the UFSD documentation says how far it reads.
 
 ## Install ufsd-utils
 
@@ -555,8 +557,8 @@ UFSD documentation.
 | Owner and group | names of up to 8 characters | 32-bit numbers |
 | Time | no limit at 2038 | until 19 January 2038, 03:14:07 UTC |
 
-Both formats use direct, single, double and triple indirect blocks. UFSD 1.x
-reads format 1 only up to the single indirect blocks (see [Which format to
+Both formats use direct, single, double and triple indirect blocks. UFSD before
+1.7.0 reads format 1 only up to the single indirect blocks (see [Which format to
 use](#which-format-to-use)).
 
 ## Messages you may see

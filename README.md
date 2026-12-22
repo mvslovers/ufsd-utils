@@ -15,7 +15,8 @@ The commands find out the format of an image themselves.
 
 **UFSD 1.x mounts format 1 only.** `create` writes format 2 unless you give
 `--format 1`, so write `--format 1` for an image that UFSD 1.x has to mount.
-Format 2 is meant for UFSD 2.0.0, which is not released yet. The
+UFSD 2.0.0 and later mount format 2. UFSD before 1.7.0 also reads format 1
+only up to the single indirect blocks and 16 directory blocks. The
 [User's Guide](docs/user-guide.md) explains how to choose.
 
 ## Documentation
