@@ -65,6 +65,7 @@ const (
 // Directory entry
 const (
 	NameMax     = 59  // max filename chars (excl. NUL)
+	SymlinkMax  = 253 // longest symbolic link target UFSD writes
 	PathMax     = 256 // max path length
 	DirentSize  = 64  // on-disk directory entry size
 	InodeSize   = 128 // on-disk inode size

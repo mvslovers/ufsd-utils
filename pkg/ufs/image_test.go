@@ -331,18 +331,15 @@ func TestSmallFileNoIndirect(t *testing.T) {
 	}
 }
 
-// TestFileTooLargeForSingleIndirect verifies rejection of files > ~4MB.
-func TestFileTooLargeForSingleIndirect(t *testing.T) {
+// TestFileLargerThanVolume verifies that a file that does not fit on the
+// volume is refused.
+func TestFileLargerThanVolume(t *testing.T) {
 	img, _ := tempImage(t, 1024*1024, 4096)
 	defer img.Close()
 
-	// 4MB + 4KB = exceeds single indirect capacity
-	maxBlocks := uint32(NAddrDirect) + 4096/4
-	tooBig := make([]byte, (maxBlocks+1)*4096)
-
-	err := img.CreateFile("/huge.bin", tooBig)
-	if err == nil {
-		t.Error("expected error for file exceeding single indirect capacity")
+	tooBig := make([]byte, 2*1024*1024)
+	if err := img.CreateFile("/huge.bin", tooBig); err == nil {
+		t.Error("expected error for a file larger than the volume")
 	}
 }
 

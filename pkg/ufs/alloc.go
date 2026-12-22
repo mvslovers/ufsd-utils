@@ -18,25 +18,19 @@ func (img *Image) AllocBlock() (uint32, error) {
 	block := sb.FreeBlock[sb.NFreeBlock]
 	sb.FreeBlock[sb.NFreeBlock] = 0
 
-	// If cache is now empty and the block we just took is a chain block,
-	// reload the cache from it before returning it.
+	// If the cache is now empty, the block we just took is the chain block
+	// that holds the next batch of free block numbers: reload the cache from
+	// it. The block itself is free like any other and is handed out as data
+	// (section 7.3 of the format specification).
 	if sb.NFreeBlock == 0 && sb.TotalFreeBlock > 1 {
-		// The block at freeblock[0] might be a chain pointer.
-		// Read it to see if it's a chain block.
 		buf := make([]byte, img.blkSize)
 		if err := img.ReadSector(block, buf); err == nil {
 			nfb := be.Uint32(buf[0:4])
 			if nfb > 0 && nfb <= MaxFreeBlock {
-				// It's a chain block — reload cache
 				sb.NFreeBlock = nfb
 				for i := uint32(0); i < nfb; i++ {
 					sb.FreeBlock[i] = be.Uint32(buf[4+i*4:])
 				}
-				// The block itself is now consumed as a chain block,
-				// we need to allocate again from the refilled cache
-				sb.NFreeBlock--
-				block = sb.FreeBlock[sb.NFreeBlock]
-				sb.FreeBlock[sb.NFreeBlock] = 0
 			}
 		}
 	}

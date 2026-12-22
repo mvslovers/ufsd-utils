@@ -91,7 +91,31 @@ func (img *Image) MkDir(dirPath string) error {
 		return fmt.Errorf("add dir entry: %w", err)
 	}
 
+	// The new directory's ".." is a link to the parent.
+	if err := img.adjustDirLinks(parentIno, +1); err != nil {
+		return err
+	}
+
 	return img.FlushSuperBlock()
+}
+
+// adjustDirLinks changes the link count of a directory by delta. The count
+// of a directory is 2 plus the number of its subdirectories and never goes
+// below 2.
+func (img *Image) adjustDirLinks(dirIno uint32, delta int) error {
+	di, err := img.ReadInode(dirIno)
+	if err != nil {
+		return err
+	}
+	n := int(di.NLink) + delta
+	if n < 2 {
+		n = 2
+	}
+	if n > 0xFFFF {
+		n = 0xFFFF
+	}
+	di.NLink = uint16(n)
+	return img.WriteInode(dirIno, di)
 }
 
 // MkDirAll creates a directory and all missing parent directories,
@@ -166,18 +190,14 @@ func (img *Image) CreateFile(filePath string, data []byte) error {
 	now := TimeNow()
 
 	// Calculate how many blocks we need
-	dataLen := uint32(len(data))
-	nBlocks := (dataLen + img.blkSize - 1) / img.blkSize
-	if dataLen == 0 {
-		nBlocks = 0
+	if uint64(len(data)) > 0xFFFFFFFF {
+		return fmt.Errorf("file too large: %d bytes (a format 1 file is at most 4 GiB - 1)", len(data))
 	}
-
-	// Check capacity: direct blocks + single indirect
-	indirectCap := img.blkSize / 4
-	maxBlocks := uint32(NAddrDirect) + indirectCap
-	if nBlocks > maxBlocks {
-		return fmt.Errorf("file too large: %d bytes (%d blocks, max %d with single indirect = %d bytes)",
-			dataLen, nBlocks, maxBlocks, maxBlocks*img.blkSize)
+	dataLen := uint32(len(data))
+	nBlocks := (uint64(dataLen) + uint64(img.blkSize) - 1) / uint64(img.blkSize)
+	if nBlocks > img.maxFileBlocks() {
+		return fmt.Errorf("file too large: %d bytes (%d blocks, max %d)",
+			dataLen, nBlocks, img.maxFileBlocks())
 	}
 
 	// Allocate and write data blocks
@@ -195,29 +215,13 @@ func (img *Image) CreateFile(filePath string, data []byte) error {
 	buf := make([]byte, img.blkSize)
 	written := uint32(0)
 
-	var indBlock uint32
-	var indBuf []byte
-
-	for i := uint32(0); i < nBlocks; i++ {
+	for i := uint64(0); i < nBlocks; i++ {
 		block, err := img.AllocBlock()
 		if err != nil {
 			return fmt.Errorf("alloc data block %d: %w", i, err)
 		}
-
-		if i < NAddrDirect {
-			di.Addr[i] = block
-		} else {
-			if indBlock == 0 {
-				// Allocate the indirect block
-				indBlock, err = img.AllocBlock()
-				if err != nil {
-					return fmt.Errorf("alloc indirect block: %w", err)
-				}
-				di.Addr[NAddrIndex1] = indBlock
-				indBuf = make([]byte, img.blkSize)
-			}
-			idx := i - NAddrDirect
-			be.PutUint32(indBuf[idx*4:], block)
+		if err := img.bmapSet(di, i, block); err != nil {
+			return err
 		}
 
 		// Fill block with data
@@ -233,13 +237,6 @@ func (img *Image) CreateFile(filePath string, data []byte) error {
 
 		if err := img.WriteSector(block, buf); err != nil {
 			return fmt.Errorf("write data block %d: %w", i, err)
-		}
-	}
-
-	// Write the indirect block if used
-	if indBuf != nil {
-		if err := img.WriteSector(indBlock, indBuf); err != nil {
-			return fmt.Errorf("write indirect block: %w", err)
 		}
 	}
 
@@ -265,63 +262,102 @@ func (img *Image) ReadFileData(ino uint32) ([]byte, error) {
 	if di.Mode&IFMT != IFREG {
 		return nil, fmt.Errorf("inode %d is not a regular file", ino)
 	}
-	if di.FileSize == 0 {
-		return []byte{}, nil
+	return img.readData(di, uint64(di.FileSize))
+}
+
+// ReadLink returns the target of a symbolic link as stored on disk (EBCDIC
+// bytes, as UFSD received it from its client).
+func (img *Image) ReadLink(ino uint32) ([]byte, error) {
+	di, err := img.ReadInode(ino)
+	if err != nil {
+		return nil, err
+	}
+	if di.Mode&IFMT != IFLNK {
+		return nil, fmt.Errorf("inode %d is not a symbolic link", ino)
+	}
+	if di.FileSize == 0 || di.FileSize > img.blkSize {
+		return nil, fmt.Errorf("inode %d: symbolic link of %d bytes", ino, di.FileSize)
+	}
+	return img.readData(di, uint64(di.FileSize))
+}
+
+// Symlink creates a symbolic link at linkPath whose target is target, given
+// as raw bytes (EBCDIC, the way UFSD stores it). The inode is made as UFSD
+// 1.7.0 makes it: mode 0xA1FF, one data block at addr[0] that holds the
+// target. The target need not exist.
+func (img *Image) Symlink(target []byte, linkPath string) error {
+	if len(target) == 0 || len(target) > SymlinkMax {
+		return fmt.Errorf("symbolic link target of %d bytes (1 to %d allowed)", len(target), SymlinkMax)
+	}
+	parentPath, name := splitPath(linkPath)
+	if name == "" {
+		return fmt.Errorf("invalid path: %q", linkPath)
+	}
+	if len(name) > NameMax {
+		return fmt.Errorf("name too long: %q (%d > %d)", name, len(name), NameMax)
+	}
+	parentIno, err := img.ResolvePath(parentPath)
+	if err != nil {
+		return fmt.Errorf("parent %q: %w", parentPath, err)
+	}
+	parentDi, err := img.ReadInode(parentIno)
+	if err != nil {
+		return err
+	}
+	if parentDi.Mode&IFMT != IFDIR {
+		return fmt.Errorf("%q is not a directory", parentPath)
+	}
+	if _, err := img.lookup(parentIno, name); err == nil {
+		return fmt.Errorf("%q already exists in %q", name, parentPath)
 	}
 
-	data := make([]byte, di.FileSize)
+	ino, err := img.AllocInode()
+	if err != nil {
+		return fmt.Errorf("alloc inode: %w", err)
+	}
+	block, err := img.AllocBlock()
+	if err != nil {
+		return fmt.Errorf("alloc block: %w", err)
+	}
 	buf := make([]byte, img.blkSize)
-	read := uint32(0)
-
-	nBlocks := (di.FileSize + img.blkSize - 1) / img.blkSize
-
-	// Read direct blocks (addr[0..15])
-	directBlocks := nBlocks
-	if directBlocks > NAddrDirect {
-		directBlocks = NAddrDirect
-	}
-	for i := uint32(0); i < directBlocks; i++ {
-		if di.Addr[i] == 0 {
-			read += img.blkSize
-			continue
-		}
-		if err := img.ReadSector(di.Addr[i], buf); err != nil {
-			return nil, fmt.Errorf("read block %d (sector %d): %w", i, di.Addr[i], err)
-		}
-		chunk := img.blkSize
-		if read+chunk > di.FileSize {
-			chunk = di.FileSize - read
-		}
-		copy(data[read:read+chunk], buf[:chunk])
-		read += chunk
+	copy(buf, target)
+	if err := img.WriteSector(block, buf); err != nil {
+		return fmt.Errorf("write link block: %w", err)
 	}
 
-	// Read single indirect blocks (addr[16])
-	if read < di.FileSize && di.Addr[NAddrIndex1] != 0 {
-		indBuf := make([]byte, img.blkSize)
-		if err := img.ReadSector(di.Addr[NAddrIndex1], indBuf); err != nil {
-			return nil, fmt.Errorf("read indirect block (sector %d): %w", di.Addr[NAddrIndex1], err)
-		}
-		indirectCap := img.blkSize / 4
-		for idx := uint32(0); idx < indirectCap && read < di.FileSize; idx++ {
-			block := be.Uint32(indBuf[idx*4:])
-			if block == 0 {
-				read += img.blkSize
-				continue
-			}
-			if err := img.ReadSector(block, buf); err != nil {
-				return nil, fmt.Errorf("read indirect data block %d (sector %d): %w", idx, block, err)
-			}
-			chunk := img.blkSize
-			if read+chunk > di.FileSize {
-				chunk = di.FileSize - read
-			}
-			copy(data[read:read+chunk], buf[:chunk])
-			read += chunk
+	now := TimeNow()
+	di := &DiskInode{
+		Mode:     IFLNK | 0777,
+		NLink:    1,
+		FileSize: uint32(len(target)),
+		CTime:    now,
+		MTime:    now,
+		ATime:    now,
+		Owner:    parentDi.Owner,
+		Group:    parentDi.Group,
+	}
+	di.Addr[0] = block
+	if err := img.WriteInode(ino, di); err != nil {
+		return fmt.Errorf("write inode: %w", err)
+	}
+	if err := img.addDirEntry(parentIno, name, ino); err != nil {
+		return fmt.Errorf("add dir entry: %w", err)
+	}
+	return img.FlushSuperBlock()
+}
+
+// lookup finds name in directory dirIno and returns its inode number.
+func (img *Image) lookup(dirIno uint32, name string) (uint32, error) {
+	entries, err := img.ReadDir(dirIno)
+	if err != nil {
+		return 0, err
+	}
+	for _, de := range entries {
+		if de.NameString() == name {
+			return de.InodeNumber, nil
 		}
 	}
-
-	return data, nil
+	return 0, fmt.Errorf("%q not found", name)
 }
 
 // ResolvePath walks the directory tree from root to find the target inode.
@@ -378,7 +414,8 @@ func (img *Image) ResolvePath(p string) (uint32, error) {
 }
 
 // addDirEntry adds a new directory entry to the given directory inode.
-// Expands the directory if needed (allocates new block).
+// Expands the directory if needed (allocates a new block, and an indirect
+// block when the direct blocks are used up).
 func (img *Image) addDirEntry(dirIno uint32, name string, childIno uint32) error {
 	di, err := img.ReadInode(dirIno)
 	if err != nil {
@@ -386,15 +423,19 @@ func (img *Image) addDirEntry(dirIno uint32, name string, childIno uint32) error
 	}
 
 	nde := img.blkSize / DirentSize
-	nBlocks := (di.FileSize + img.blkSize - 1) / img.blkSize
+	nBlocks := (uint64(di.FileSize) + uint64(img.blkSize) - 1) / uint64(img.blkSize)
 	buf := make([]byte, img.blkSize)
 
 	// Try to find a free slot (inode_number == 0) in existing blocks
-	for i := uint32(0); i < nBlocks && i < NAddrDirect; i++ {
-		if di.Addr[i] == 0 {
+	for i := uint64(0); i < nBlocks; i++ {
+		sector, err := img.bmap(di, i)
+		if err != nil {
+			return err
+		}
+		if sector == 0 {
 			continue
 		}
-		if err := img.ReadSector(di.Addr[i], buf); err != nil {
+		if err := img.ReadSector(sector, buf); err != nil {
 			continue
 		}
 
@@ -406,14 +447,14 @@ func (img *Image) addDirEntry(dirIno uint32, name string, childIno uint32) error
 				be.PutUint32(buf[off:], childIno)
 				encoded := encodeEBCDIC(name, 60)
 				copy(buf[off+4:off+64], encoded)
-				return img.WriteSector(di.Addr[i], buf)
+				return img.WriteSector(sector, buf)
 			}
 		}
 	}
 
 	// No free slot — need to expand directory with a new block
-	if nBlocks >= NAddrDirect {
-		return fmt.Errorf("directory full (max %d blocks)", NAddrDirect)
+	if nBlocks >= img.maxFileBlocks() || uint64(di.FileSize)+uint64(img.blkSize) > 0xFFFFFFFF {
+		return fmt.Errorf("directory full")
 	}
 
 	block, err := img.AllocBlock()
@@ -432,8 +473,11 @@ func (img *Image) addDirEntry(dirIno uint32, name string, childIno uint32) error
 		return err
 	}
 
-	// Update directory inode
-	di.Addr[nBlocks] = block
+	// Update directory inode. bmapSet may allocate an indirect block, which
+	// changes the address list, so the inode is written after it.
+	if err := img.bmapSet(di, nBlocks, block); err != nil {
+		return err
+	}
 	di.FileSize += img.blkSize
 	di.MTime = TimeNow()
 	return img.WriteInode(dirIno, di)
@@ -525,6 +569,9 @@ func (img *Image) RemoveDir(dirPath string) error {
 	if err := img.removeDirEntry(parentIno, name); err != nil {
 		return fmt.Errorf("remove dir entry: %w", err)
 	}
+	if err := img.adjustDirLinks(parentIno, -1); err != nil {
+		return err
+	}
 
 	return img.FlushSuperBlock()
 }
@@ -587,14 +634,17 @@ func (img *Image) RemoveAll(targetPath string) error {
 	if err := img.removeDirEntry(parentIno, name); err != nil {
 		return fmt.Errorf("remove dir entry: %w", err)
 	}
+	if err := img.adjustDirLinks(parentIno, -1); err != nil {
+		return err
+	}
 
 	return img.FlushSuperBlock()
 }
 
-// freeFileBlocks returns all data blocks of an inode to the free block chain.
-// Handles direct blocks and single indirect blocks.
+// freeFileBlocks returns all data blocks of an inode to the free block chain:
+// the direct blocks and everything below the single, double and triple
+// indirect blocks, the indirect blocks included.
 func (img *Image) freeFileBlocks(di *DiskInode) error {
-	// Free direct blocks
 	for i := 0; i < NAddrDirect; i++ {
 		if di.Addr[i] != 0 {
 			if err := img.FreeBlock(di.Addr[i]); err != nil {
@@ -602,29 +652,11 @@ func (img *Image) freeFileBlocks(di *DiskInode) error {
 			}
 		}
 	}
-
-	// Free single indirect blocks
-	if di.Addr[NAddrIndex1] != 0 {
-		indBuf := make([]byte, img.blkSize)
-		if err := img.ReadSector(di.Addr[NAddrIndex1], indBuf); err != nil {
-			return err
-		}
-		indirectCap := img.blkSize / 4
-		for idx := uint32(0); idx < indirectCap; idx++ {
-			block := be.Uint32(indBuf[idx*4:])
-			if block == 0 {
-				break
-			}
-			if err := img.FreeBlock(block); err != nil {
-				return err
-			}
-		}
-		// Free the indirect block itself
-		if err := img.FreeBlock(di.Addr[NAddrIndex1]); err != nil {
+	for level := 1; level <= 3; level++ {
+		if err := img.freeTree(di.Addr[NAddrDirect+level-1], level); err != nil {
 			return err
 		}
 	}
-
 	return nil
 }
 
@@ -636,14 +668,18 @@ func (img *Image) removeDirEntry(dirIno uint32, name string) error {
 	}
 
 	nde := img.blkSize / DirentSize
-	nBlocks := (di.FileSize + img.blkSize - 1) / img.blkSize
+	nBlocks := (uint64(di.FileSize) + uint64(img.blkSize) - 1) / uint64(img.blkSize)
 	buf := make([]byte, img.blkSize)
 
-	for i := uint32(0); i < nBlocks && i < NAddrDirect; i++ {
-		if di.Addr[i] == 0 {
+	for i := uint64(0); i < nBlocks; i++ {
+		sector, err := img.bmap(di, i)
+		if err != nil {
+			return err
+		}
+		if sector == 0 {
 			continue
 		}
-		if err := img.ReadSector(di.Addr[i], buf); err != nil {
+		if err := img.ReadSector(sector, buf); err != nil {
 			continue
 		}
 		for j := uint32(0); j < nde; j++ {
@@ -656,7 +692,7 @@ func (img *Image) removeDirEntry(dirIno uint32, name string) error {
 			if entryName == name {
 				// Zero out the inode number to mark as deleted
 				be.PutUint32(buf[off:], 0)
-				return img.WriteSector(di.Addr[i], buf)
+				return img.WriteSector(sector, buf)
 			}
 		}
 	}
@@ -682,4 +718,126 @@ func splitPath(p string) (string, string) {
 		dir = "/"
 	}
 	return dir, base
+}
+
+// Rename moves oldPath to newPath, like rename(2). An existing newPath is
+// replaced if both are not directories, or if both are directories and
+// newPath is empty. A directory that changes its parent gets its ".." entry
+// rewritten and the link counts of both parents adjusted.
+func (img *Image) Rename(oldPath, newPath string) error {
+	oldParentPath, oldName := splitPath(oldPath)
+	newParentPath, newName := splitPath(newPath)
+	if oldName == "" || newName == "" {
+		return fmt.Errorf("cannot rename the root directory")
+	}
+	if newName == "." || newName == ".." || oldName == "." || oldName == ".." {
+		return fmt.Errorf("invalid name")
+	}
+	if len(newName) > NameMax {
+		return fmt.Errorf("name too long: %q (%d > %d)", newName, len(newName), NameMax)
+	}
+	oldParent, err := img.ResolvePath(oldParentPath)
+	if err != nil {
+		return fmt.Errorf("parent %q: %w", oldParentPath, err)
+	}
+	ino, err := img.lookup(oldParent, oldName)
+	if err != nil {
+		return fmt.Errorf("%q: %w", oldPath, err)
+	}
+	newParent, err := img.ResolvePath(newParentPath)
+	if err != nil {
+		return fmt.Errorf("parent %q: %w", newParentPath, err)
+	}
+	if di, err := img.ReadInode(newParent); err != nil {
+		return err
+	} else if di.Mode&IFMT != IFDIR {
+		return fmt.Errorf("%q is not a directory", newParentPath)
+	}
+	di, err := img.ReadInode(ino)
+	if err != nil {
+		return err
+	}
+	isDir := di.Mode&IFMT == IFDIR
+
+	if isDir {
+		// A directory cannot move below itself.
+		for cur := newParent; ; {
+			if cur == ino {
+				return fmt.Errorf("cannot move %q into itself", oldPath)
+			}
+			if cur == InodeRoot {
+				break
+			}
+			up, err := img.lookup(cur, "..")
+			if err != nil {
+				return err
+			}
+			cur = up
+		}
+	}
+
+	if existing, err := img.lookup(newParent, newName); err == nil {
+		if existing == ino {
+			return nil
+		}
+		edi, err := img.ReadInode(existing)
+		if err != nil {
+			return err
+		}
+		eIsDir := edi.Mode&IFMT == IFDIR
+		switch {
+		case isDir && !eIsDir:
+			return fmt.Errorf("%q is not a directory", newPath)
+		case !isDir && eIsDir:
+			return fmt.Errorf("%q is a directory", newPath)
+		case eIsDir:
+			if err := img.RemoveDir(newPath); err != nil {
+				return err
+			}
+		default:
+			if err := img.Remove(newPath); err != nil {
+				return err
+			}
+		}
+	}
+
+	if err := img.addDirEntry(newParent, newName, ino); err != nil {
+		return fmt.Errorf("add dir entry: %w", err)
+	}
+	if err := img.removeDirEntry(oldParent, oldName); err != nil {
+		return fmt.Errorf("remove dir entry: %w", err)
+	}
+	if isDir && oldParent != newParent {
+		if err := img.setDotDot(ino, newParent); err != nil {
+			return err
+		}
+		if err := img.adjustDirLinks(oldParent, -1); err != nil {
+			return err
+		}
+		if err := img.adjustDirLinks(newParent, +1); err != nil {
+			return err
+		}
+	}
+	return img.FlushSuperBlock()
+}
+
+// setDotDot rewrites the ".." entry of a directory to point at parent.
+func (img *Image) setDotDot(dirIno, parent uint32) error {
+	di, err := img.ReadInode(dirIno)
+	if err != nil {
+		return err
+	}
+	sector, err := img.bmap(di, 0)
+	if err != nil {
+		return err
+	}
+	if sector == 0 {
+		return fmt.Errorf("directory %d has no first block", dirIno)
+	}
+	buf := make([]byte, img.blkSize)
+	if err := img.ReadSector(sector, buf); err != nil {
+		return err
+	}
+	be.PutUint32(buf[DirentSize:], parent)
+	return img.WriteSector(sector, buf)
 }
