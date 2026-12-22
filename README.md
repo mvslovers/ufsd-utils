@@ -46,7 +46,7 @@ UFS370 is a Unix V7-style filesystem adapted for MVS 3.8j. The on-disk
 format specification is in [doc/ufsdisk-spec.md](doc/ufsdisk-spec.md).
 
 Key characteristics:
-- Block sizes: 512–8192 bytes (default 4096)
+- Block sizes: 512, 1024, 2048, 4096 or 8192 bytes (default 4096); any other value is refused, because UFSD does not mount it
 - 128-byte inodes with EBCDIC strings and dual-format timestamps
 - 64-byte directory entries (59-char filenames)
 - V7-style free block chain

@@ -106,7 +106,7 @@ func die(format string, args ...any) {
 func cmdCreate(args []string) {
 	fs := flag.NewFlagSet("create", flag.ExitOnError)
 	size := fs.String("size", "10M", "Image size (e.g. 1M, 10M, 200M, 1G, 1MB)")
-	blksize := fs.Uint("blksize", ufs.DefaultBlockSize, "Block size (512..8192)")
+	blksize := fs.Uint("blksize", ufs.DefaultBlockSize, "Block size: 512, 1024, 2048, 4096 or 8192")
 	fs.UintVar(blksize, "blocksize", ufs.DefaultBlockSize, "Block size (alias for --blksize)")
 	inodePct := fs.Float64("inodes", 10.0, "Percentage of blocks for inodes")
 	owner := fs.String("owner", "", "Root directory owner (default: none — the filesystem is unowned)")
