@@ -29,10 +29,19 @@ go test ./...
 ```
 
 A Dockerfile for such an image (Debian packages `makefs` and `sleuthkit`;
-`fsck_ffs` is NetBSD's, built unmodified from its sources with the glue of
-`internals/spike-ufs1/q2-tools/fsck_ffs-linux` in the
-[ufsd](https://github.com/mvslovers/ufsd) repository, copied here to
-`build/fsck_ffs-linux`):
+`fsck_ffs` is NetBSD's, built unmodified from its sources with the build
+glue that lives in `internals/spike-ufs1/q2-tools/fsck_ffs-linux` of the
+[ufsd](https://github.com/mvslovers/ufsd) repository). Put the Dockerfile in an
+empty directory, copy that `fsck_ffs-linux` directory next to it as
+`fsck_ffs-linux/`, and build:
+
+```
+git clone --depth 1 https://github.com/mvslovers/ufsd.git
+mkdir tools && cp -r ufsd/internals/spike-ufs1/q2-tools/fsck_ffs-linux tools/
+# write the Dockerfile below to tools/Dockerfile
+docker build -t ufsd-utils-tools tools
+```
+
 
 ```
 FROM debian:trixie-slim
@@ -43,7 +52,7 @@ WORKDIR /build
 RUN git clone --filter=blob:none --sparse --depth 1 https://github.com/NetBSD/src.git netbsd \
     && cd netbsd && git sparse-checkout set sbin/fsck_ffs sbin/fsck sbin/dump \
        sys/ufs sys/kern sys/sys lib/libprop lib/libutil
-COPY build/fsck_ffs-linux /build/fsck_ffs-linux
+COPY fsck_ffs-linux /build/fsck_ffs-linux
 RUN mkdir -p /build/out && sh /build/fsck_ffs-linux/build.sh /build/netbsd /build/out \
     && install /build/out/fsck_ffs /usr/local/bin/fsck_ffs
 ```

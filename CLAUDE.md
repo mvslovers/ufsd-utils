@@ -23,7 +23,7 @@ Single Go binary (`cmd/ufsd-utils/main.go`) with two reusable packages:
 | Package | Purpose |
 |---------|---------|
 | `pkg/ufs/` | UFS370 on-disk format library (read/write images) |
-| `pkg/ebcdic/` | EBCDIC CP037 ↔ ASCII conversion |
+| `pkg/ebcdic/` | EBCDIC IBM-1047 (default) / CP037 ↔ ASCII conversion |
 
 The `pkg/ufs/` library is designed for reuse — keep it clean and independent
 of CLI concerns.
@@ -41,7 +41,7 @@ of CLI concerns.
 | `pkg/ufs/alloc.go` | Format 1: block/inode allocation, free chain management |
 | `pkg/ufs/timev.go` | Dual-format timestamp (V1 sec+usec / V2 time64) |
 | `pkg/ufs/ffs*.go` | Format 2: superblock and cylinder groups (`ffs.go`, `ffscg.go`), allocation, inodes, block mapping, directories, operations, mkfs |
-| `pkg/ebcdic/ebcdic.go` | CP037 translation tables and conversion functions |
+| `pkg/ebcdic/ebcdic.go` | IBM-1047 and CP037 translation tables and conversion functions |
 | `doc/ufsdisk-spec.md` | **Authoritative** on-disk format specification |
 
 ## On-Disk Format
@@ -50,7 +50,7 @@ of CLI concerns.
 making structural changes to the format 1 code.
 
 - All multi-byte integers are **big-endian** (S/370 native)
-- All strings on disk are **EBCDIC** (CP037)
+- All strings on disk are **EBCDIC** (IBM-1047 by default; `ebcdic.SetCodepage` selects CP037)
 - 128-byte inodes, 64-byte directory entries (59-char filenames)
 - Block sizes 512, 1024, 2048, 4096, 8192 (default 4096); powers of two only
 - V7-style free block chain in superblock

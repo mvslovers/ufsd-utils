@@ -117,7 +117,7 @@ func cmdCreate(args []string) {
 	size := fs.String("size", "10M", "Image size (e.g. 1M, 10M, 200M, 1G, 1MB)")
 	blksize := fs.Uint("blksize", ufs.DefaultBlockSize, "Block size: 512 to 8192 for format 1, 4096 or 8192 for format 2")
 	fs.UintVar(blksize, "blocksize", ufs.DefaultBlockSize, "Block size (alias for --blksize)")
-	inodePct := fs.Float64("inodes", 10.0, "Format 1: percentage of blocks for inodes")
+	inodePct := fs.Float64("inodes", 10.0, "Format 1: percentage of blocks for inodes (1 to 50)")
 	owner := fs.String("owner", "", "Format 1: root directory owner (default: none — the filesystem is unowned)")
 	group := fs.String("group", "", "Format 1: root directory group (default: none)")
 	uid := fs.Uint("uid", 0, "Format 2: uid of the root directory")

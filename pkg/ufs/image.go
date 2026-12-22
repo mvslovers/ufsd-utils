@@ -26,7 +26,7 @@ var be = binary.BigEndian
 // Create creates a new UFS370 disk image, formats it, and returns the handle.
 // sizeBytes is the desired image size; it will be rounded down to a whole
 // number of blocks. inodePct controls what percentage of blocks are reserved
-// for inodes (default 10.0). owner/group set the root directory inode fields
+// for inodes (0 means the default, 10.0; otherwise 1 to 50). owner/group set the root directory inode fields
 // and are written as given -- empty stays empty, meaning unowned.
 func Create(path string, sizeBytes int64, blkSize uint32, inodePct float64,
 	owner, group string) (*Image, error) {
@@ -37,8 +37,11 @@ func Create(path string, sizeBytes int64, blkSize uint32, inodePct float64,
 	if blkSize < MinBlockSize || blkSize > MaxBlockSize || blkSize&(blkSize-1) != 0 {
 		return nil, fmt.Errorf("invalid block size %d (must be one of 512, 1024, 2048, 4096, 8192)", blkSize)
 	}
-	if inodePct < 1.0 || inodePct > 50.0 {
+	if inodePct == 0 {
 		inodePct = 10.0
+	}
+	if inodePct < 1.0 || inodePct > 50.0 {
+		return nil, fmt.Errorf("invalid inode percentage %g (must be between 1 and 50)", inodePct)
 	}
 	// An empty owner or group is written as empty (mvslovers/ufsd#62): a
 	// formatter cannot know who the filesystem belongs to, and a name
