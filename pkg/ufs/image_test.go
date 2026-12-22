@@ -3,6 +3,7 @@ package ufs
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -657,5 +658,42 @@ func TestCreateKeepsExplicitOwner(t *testing.T) {
 	}
 	if di.GroupString() != "USER" {
 		t.Errorf("root Group = %q, want USER", di.GroupString())
+	}
+}
+
+// TestCreateBlockSizeRule pins mvslovers/ufsd-utils#18: UFSD mounts only
+// power-of-two block sizes (UFSD062E/UFSD124E otherwise), so Create must
+// refuse every other size, including the eleven multiples of 512 between 512
+// and 8192 that are not a power of two, and must not leave a file behind.
+func TestCreateBlockSizeRule(t *testing.T) {
+	valid := []uint32{512, 1024, 2048, 4096, 8192}
+	invalid := []uint32{0, 1, 511, 513, 1536, 2560, 3072, 3584, 4608, 5120,
+		5632, 6144, 6656, 7168, 7680, 8704, 16384}
+
+	for _, bs := range valid {
+		path := filepath.Join(t.TempDir(), "ok.img")
+		img, err := Create(path, 512*1024, bs, 10.0, "TST", "GRP")
+		if err != nil {
+			t.Errorf("Create(blksize=%d): unexpected error: %v", bs, err)
+			continue
+		}
+		img.Close()
+	}
+	for _, bs := range invalid {
+		path := filepath.Join(t.TempDir(), "bad.img")
+		img, err := Create(path, 512*1024, bs, 10.0, "TST", "GRP")
+		if err == nil {
+			img.Close()
+			t.Errorf("Create(blksize=%d): accepted, want error", bs)
+			continue
+		}
+		for _, want := range []string{"512", "1024", "2048", "4096", "8192"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("Create(blksize=%d): error %q does not name %s", bs, err, want)
+			}
+		}
+		if _, statErr := os.Stat(path); statErr == nil {
+			t.Errorf("Create(blksize=%d): image file was written", bs)
+		}
 	}
 }

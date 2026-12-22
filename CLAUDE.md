@@ -43,7 +43,7 @@ Key facts:
 - All multi-byte integers are **big-endian** (S/370 native)
 - All strings on disk are **EBCDIC** (CP037)
 - 128-byte inodes, 64-byte directory entries (59-char filenames)
-- Block sizes 512–8192 (default 4096)
+- Block sizes 512, 1024, 2048, 4096, 8192 (default 4096); powers of two only
 - V7-style free block chain in superblock
 - Dual-format timestamps (auto-detected by useconds threshold)
 

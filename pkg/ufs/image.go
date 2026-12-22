@@ -31,8 +31,11 @@ var be = binary.BigEndian
 func Create(path string, sizeBytes int64, blkSize uint32, inodePct float64,
 	owner, group string) (*Image, error) {
 
-	if blkSize < MinBlockSize || blkSize > MaxBlockSize || blkSize%512 != 0 {
-		return nil, fmt.Errorf("invalid block size %d (must be 512..8192, multiple of 512)", blkSize)
+	// UFSD mounts only power-of-two block sizes (UFSD062E/UFSD124E
+	// otherwise), so the other multiples of 512 are refused here too
+	// (mvslovers/ufsd-utils#18).
+	if blkSize < MinBlockSize || blkSize > MaxBlockSize || blkSize&(blkSize-1) != 0 {
+		return nil, fmt.Errorf("invalid block size %d (must be one of 512, 1024, 2048, 4096, 8192)", blkSize)
 	}
 	if inodePct < 1.0 || inodePct > 50.0 {
 		inodePct = 10.0

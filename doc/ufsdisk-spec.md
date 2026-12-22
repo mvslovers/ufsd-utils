@@ -41,7 +41,9 @@ Valid values:
 | 4096 | 32 | 64 | **Recommended for 3390** |
 | 8192 | 64 | 128 | Maximum |
 
-Block size must be a multiple of 512 and at most 8192.
+Block size must be one of the five values above: a power of two from 512 to 8192.
+Other multiples of 512 (1536, 3072, ...) are not valid; UFSD does not mount them
+and `ufsd-utils create` refuses them.
 The recommended size for modern use is **4096 bytes**.
 
 ### 2.2 Disk Layout
