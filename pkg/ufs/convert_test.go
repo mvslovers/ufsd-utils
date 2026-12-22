@@ -491,3 +491,71 @@ func TestParseIDFiles(t *testing.T) {
 		t.Error("a group line without a gid was accepted")
 	}
 }
+
+// The message for an image that is too small names what the whole source
+// holds, not what was copied before the failure; here the first file is the
+// one that does not fit.
+func TestConvertTooSmallNamesTheSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "src.img")
+	src, err := Create(path, 8<<20, 4096, 10.0, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	const big = 3 << 20
+	if err := src.CreateFile("/big", randBytes(big, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.CreateFile("/small", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "dst.img")
+	_, err = Convert(src, dst, ConvertOptions{Size: 1 << 20})
+	want := fmt.Sprintf("%d bytes of file data", big+1)
+	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "3 inodes") {
+		t.Errorf("error = %v, want it to say %q and 3 inodes", err, want)
+	}
+	if _, statErr := os.Stat(dst); statErr == nil {
+		t.Error("a failed conversion left an image")
+	}
+}
+
+// A second name of an object that is skipped is skipped too; it must not
+// become a link to inode 0.
+func TestConvertSkipsEveryNameOfASkippedObject(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "src.img")
+	src, err := Create(path, 4<<20, 4096, 10.0, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if err := src.CreateFile("/dev1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.CreateFile("/keep", []byte("data")); err != nil {
+		t.Fatal(err)
+	}
+	ino := setInode(t, src, "/dev1", func(di *DiskInode) { di.Mode = IFCHR | 0600; di.NLink = 2 })
+	if err := src.addDirEntry(InodeRoot, "dev2", ino); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "dst.img")
+	res, err := Convert(src, dst, ConvertOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Skipped) != 2 || res.HardLinks != 0 || res.Files != 1 {
+		t.Errorf("skipped %v, %d hard links, %d files; want both names skipped, no link, one file", res.Skipped, res.HardLinks, res.Files)
+	}
+	fsck2(t, dst)
+	d, err := Open2(dst, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, p := range []string{"/dev1", "/dev2"} {
+		if _, err := d.ResolvePath(p); err == nil {
+			t.Errorf("%s exists in the new image", p)
+		}
+	}
+}

@@ -139,6 +139,7 @@ type converter struct {
 	dstIno map[uint32]uint32 // source inode -> new inode
 	dirs   []dirAttr         // directories, whose times are set last
 	nobody map[string]bool
+	total  uint64 // bytes of file data in the source, from the scan
 }
 
 type dirAttr struct {
@@ -200,7 +201,7 @@ func Convert(src *Image, dstPath string, o ConvertOptions) (*ConvertResult, erro
 	if err := c.build(root, ffsRootIno); err != nil {
 		if errors.Is(err, errNoSpace) || errors.Is(err, errNoInodes) {
 			err = fmt.Errorf("%w: the source holds %d inodes and %d bytes of file data; use a larger --size",
-				err, nInodes, c.res.Bytes)
+				err, nInodes, c.total)
 		}
 		return fail(err)
 	}
@@ -273,6 +274,9 @@ func (c *converter) scan() (*cnode, int, error) {
 					return fmt.Errorf("%s: directory inode %d has a second name", path, n.ino)
 				}
 				n.dup = true
+			}
+			if !n.dup && di.Mode&IFMT == IFREG {
+				c.total += uint64(di.FileSize)
 			}
 			seen[n.ino] = true
 			dir.kids = append(dir.kids, n)
@@ -418,7 +422,13 @@ func (c *converter) build(n *cnode, dir uint32) error {
 			return err
 		}
 		if k.dup {
-			if err := c.dst.linkEntry(dir, pd, k.name, c.dstIno[k.ino]); err != nil {
+			ino, ok := c.dstIno[k.ino]
+			if !ok {
+				// Another name of an object that was skipped.
+				c.res.Skipped = append(c.res.Skipped, fmt.Sprintf("%s (type %04X)", k.path, k.di.Mode&IFMT))
+				continue
+			}
+			if err := c.dst.linkEntry(dir, pd, k.name, ino); err != nil {
 				return fmt.Errorf("%s: %w", k.path, err)
 			}
 			c.res.HardLinks++
