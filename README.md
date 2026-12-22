@@ -86,8 +86,7 @@ size, short symbolic links in the inode. See `doc/testing.md` for how it is
 checked.
 
 **Format 1** is a Unix V7-style filesystem adapted for MVS 3.8j; the
-specification is in [doc/ufsdisk-spec.md](doc/ufsdisk-spec.md). The ufsd
-repository keeps a newer text,
+specification is kept in the ufsd repository:
 [internals/ufsdisk-spec.md](https://github.com/mvslovers/ufsd/blob/main/internals/ufsdisk-spec.md)
 (version 1.2), with notes on what UFSD itself reads and writes:
 
@@ -104,7 +103,7 @@ cmd/ufsd-utils/     CLI entry point
 pkg/ufs/            Format 1 and format 2 library (reusable)
 pkg/ebcdic/         EBCDIC ↔ ASCII conversion
 docs/               User's Guide
-doc/                Format 1 specification, how the tests are run
+doc/                How the tests are run
 ```
 
 ## Related Projects
