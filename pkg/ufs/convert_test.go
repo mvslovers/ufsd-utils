@@ -357,6 +357,7 @@ func TestConvert(t *testing.T) {
 			}
 			dst.Close()
 
+			assertDots(t, dstPath, true)
 			fsck2(t, dstPath)
 			if haveTool("fsck_ffs") {
 				fsckffs(t, dstPath)

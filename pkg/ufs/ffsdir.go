@@ -80,13 +80,13 @@ func (f *Image2) List(dirIno uint32) ([]Entry, error) {
 }
 
 // sameName compares a stored name with a wanted one; "." and ".." match in
-// ASCII and in EBCDIC.
+// EBCDIC and, for images of earlier builds, in ASCII.
 func sameName(stored, want []byte) bool {
 	if bytes.Equal(stored, want) {
 		return true
 	}
-	if len(want) <= 2 && (string(want) == "." || string(want) == "..") {
-		return decodeName(stored) == string(want)
+	if w := decodeName(want); w == "." || w == ".." {
+		return decodeName(stored) == w
 	}
 	return false
 }

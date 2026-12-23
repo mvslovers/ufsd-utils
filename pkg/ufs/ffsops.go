@@ -146,8 +146,8 @@ func (f *Image2) initDir(ino uint32, d *dinode2, parent uint32) error {
 		return err
 	}
 	chunk := make([]byte, ffsDirBlk)
-	putDirent(chunk, ino, dirsiz(1), dtDir, []byte("."))
-	putDirent(chunk[dirsiz(1):], parent, ffsDirBlk-dirsiz(1), dtDir, []byte(".."))
+	putDirent(chunk, ino, dirsiz(1), dtDir, encodeName("."))
+	putDirent(chunk[dirsiz(1):], parent, ffsDirBlk-dirsiz(1), dtDir, encodeName(".."))
 	if err := f.writeData(d, 0, chunk); err != nil {
 		return err
 	}

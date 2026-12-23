@@ -9,7 +9,7 @@ wrote and have tools for, so the tests also use them when they are there:
 
 | Tool | Used for |
 |---|---|
-| `fsck_ffs` | Every image written by ufsd-utils must be called clean (`fsck_ffs -n -f`). A control test checks that it refuses an image with a wrong link count. |
+| `fsck_ffs` | Every image written by ufsd-utils must be called clean (`fsck_ffs -n -f`), run on a copy in which `.` and `..` are turned to ASCII, because the tool writes them in EBCDIC like UFSD and `fsck_ffs` insists on ASCII. A control test checks that it refuses an image with a wrong link count. |
 | `makefs` | Images made with `makefs -t ffs -B be -o version=1,...` are read with the same tree and file hashes, and written to and checked again. |
 | `icat` (The Sleuth Kit) | An independent reader reads the files of an image written here. |
 

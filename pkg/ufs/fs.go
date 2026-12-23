@@ -165,8 +165,9 @@ func CreateImage(path string, sizeBytes int64, o CreateOptions) (FS, error) {
 
 // decodeName converts a stored name for display. Unlike ebcdic.Decode it
 // keeps trailing blanks, which are part of a name in format 2. The names
-// "." and ".." are ASCII in a format 2 directory (fsck_ffs requires it) and
-// are accepted in EBCDIC too.
+// "." and ".." are EBCDIC in a format 2 directory, as UFSD writes them; images
+// of earlier builds of this tool hold them in ASCII, and those are accepted
+// too.
 func decodeName(raw []byte) string {
 	if len(raw) == 1 && (raw[0] == '.' || raw[0] == 0x4B) {
 		return "."
@@ -182,11 +183,9 @@ func decodeName(raw []byte) string {
 	return string(out)
 }
 
-// encodeName converts a path component to the stored form.
+// encodeName converts a path component to the stored form. "." and ".." are
+// EBCDIC like every other name.
 func encodeName(s string) []byte {
-	if s == "." || s == ".." {
-		return []byte(s)
-	}
 	return ebcdic.EncodeWith(s, 0, ebcdic.TableAtoE(ebcdic.ActiveCodepage()))
 }
 

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mvslovers/ufsd-utils/pkg/ufs"
 )
 
 var binary string
@@ -188,4 +190,77 @@ func TestConvertCommand(t *testing.T) {
 	if out := run(t, false, "convert", "--nobody", old, filepath.Join(dir, "z.img")); !strings.Contains(out, "65534") {
 		t.Errorf("--nobody:\n%s", out)
 	}
+}
+
+// checkEbcdicDots fails the test unless every directory of a format 2 image
+// holds "." and ".." as the EBCDIC bytes UFSD writes and matches.
+func checkEbcdicDots(t *testing.T, img string) {
+	t.Helper()
+	fs, err := ufs.OpenFS(img, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	todo := []uint32{2}
+	seen := 0
+	for len(todo) > 0 {
+		ino := todo[0]
+		todo = todo[1:]
+		ents, err := fs.List(ino)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen++
+		var dots int
+		for _, e := range ents {
+			switch e.Name {
+			case ".":
+				dots++
+				if !bytes.Equal(e.Raw, []byte{0x4B}) {
+					t.Errorf("inode %d: \".\" is stored as % X, want 4B", ino, e.Raw)
+				}
+			case "..":
+				dots++
+				if !bytes.Equal(e.Raw, []byte{0x4B, 0x4B}) {
+					t.Errorf("inode %d: \"..\" is stored as % X, want 4B 4B", ino, e.Raw)
+				}
+			default:
+				if st, err := fs.Stat(e.Ino); err == nil && st.Mode&ufs.IFMT == ufs.IFDIR {
+					todo = append(todo, e.Ino)
+				}
+			}
+		}
+		if dots != 2 {
+			t.Errorf("inode %d: %d dot entries, want 2", ino, dots)
+		}
+	}
+	if seen < 2 {
+		t.Errorf("only %d directories checked", seen)
+	}
+}
+
+// "create" and "convert" write "." and ".." in EBCDIC, like UFSD does, and
+// a path with ".." in it resolves.
+func TestDotsAreEbcdic(t *testing.T) {
+	dir := t.TempDir()
+	img := filepath.Join(dir, "a.img")
+	run(t, false, "create", img, "--size", "6M")
+	run(t, false, "mkdir", "-p", img+":/web/css/deep")
+	run(t, false, "mkdir", img+":/other")
+	run(t, false, "mv", img+":/web/css", img+":/other/")
+	checkEbcdicDots(t, img)
+	if got := run(t, false, "ls", img+":/other/css/.."); !strings.Contains(got, "css") {
+		t.Errorf("ls /other/css/..:\n%s", got)
+	}
+
+	old := filepath.Join(dir, "old.img")
+	nw := filepath.Join(dir, "new.img")
+	run(t, false, "create", old, "--size", "6M", "--format", "1", "--owner", "IBMUSER", "--group", "STAFF")
+	run(t, false, "mkdir", "-p", old+":/web/css")
+	pw := filepath.Join(dir, "passwd")
+	gr := filepath.Join(dir, "group")
+	os.WriteFile(pw, []byte("ibmuser:x:1001:100::/u/ibmuser:/bin/sh\n"), 0644)
+	os.WriteFile(gr, []byte("staff:x:200:\n"), 0644)
+	run(t, false, "convert", "--passwd", pw, "--group", gr, old, nw)
+	checkEbcdicDots(t, nw)
 }
