@@ -64,6 +64,7 @@ func TestCreate2Layouts(t *testing.T) {
 			if st.Size() != int64(g.Fragments*uint64(g.FragSize)) {
 				t.Errorf("image file is %d bytes, file system %d", st.Size(), g.Fragments*uint64(g.FragSize))
 			}
+			assertDots(t, path, true)
 			fsck2(t, path)
 			if haveTool("fsck_ffs") {
 				fsckffs(t, path)
@@ -174,8 +175,9 @@ func TestFormat2RootOwner(t *testing.T) {
 	}
 }
 
-// A name is stored as EBCDIC; "." and ".." stay ASCII, which fsck_ffs
-// insists on.
+// A name is stored as EBCDIC, "." and ".." included: UFSD writes them that
+// way and its path walk matches them that way. fsck_ffs wants ASCII, so the
+// checks run on a copy with the dots turned (fsckffs).
 func TestFormat2Names(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.img")
 	f, _ := Create2(path, 4<<20, CreateOptions{})
@@ -195,13 +197,14 @@ func TestFormat2Names(t *testing.T) {
 	fsck2(t, path)
 
 	raw, _ := os.ReadFile(path)
-	// root directory: its first entry is "." in ASCII
+	// root directory: its first entry is "." in EBCDIC
 	g, _ := Open2(path, true)
 	root, _ := g.readInode(ffsRootIno)
 	rootOff := int(g.fragOff(uint64(root.DB[0])))
-	if raw[rootOff+8] != '.' || raw[rootOff+7] != 1 {
-		t.Errorf(`root's first entry: namlen %d name %02X, want "." in ASCII`, raw[rootOff+7], raw[rootOff+8])
+	if raw[rootOff+8] != 0x4B || raw[rootOff+7] != 1 {
+		t.Errorf(`root's first entry: namlen %d name %02X, want "." in EBCDIC (4B)`, raw[rootOff+7], raw[rootOff+8])
 	}
+	assertDots(t, path, true)
 	// "hello.txt" is there in EBCDIC, not in ASCII
 	ino, err := g.ResolvePath("/hello.txt")
 	if err != nil || ino == 0 {
@@ -279,4 +282,105 @@ func TestFormat2ReadByTSK(t *testing.T) {
 				sizes[i], ino, code, len(out), bytes.Equal(out, randBytes(sizes[i], int64(i))))
 		}
 	}
+}
+
+// Every directory the tool writes holds "." and ".." in EBCDIC, however the
+// directory came to be: created, moved to another parent, in a tree made by
+// MkDirAll. A path with ".." in it resolves, and fsck_ffs calls the image
+// clean on a copy with the dots turned to ASCII.
+func TestFormat2DotsAreEbcdic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.img")
+	f, err := Create2(path, 4<<20, CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.MkDirAll("/web/css/deep"); err != nil {
+		t.Fatal(err)
+	}
+	f.MkDir("/other")
+	f.CreateFile("/web/index.html", []byte("<html>"))
+	if err := f.Rename("/web/css", "/other/css"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	assertDots(t, path, true)
+	fsck2(t, path)
+	if haveTool("fsck_ffs") {
+		fsckffs(t, path)
+	}
+
+	g, err := Open2(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	web, _ := g.ResolvePath("/web")
+	for _, c := range []struct {
+		path string
+		want uint32
+	}{
+		{"/web/..", ffsRootIno},
+		{"/web/../web", web},
+		{"/other/css/..", mustResolve(t, g, "/other")},
+		{"/other/css/deep/../../..", ffsRootIno},
+		{"/web/./../web/index.html", mustResolve(t, g, "/web/index.html")},
+	} {
+		if got, err := g.ResolvePath(c.path); err != nil || got != c.want {
+			t.Errorf("%s = %d, %v; want %d", c.path, got, err, c.want)
+		}
+	}
+}
+
+func mustResolve(t *testing.T, g *Image2, p string) uint32 {
+	t.Helper()
+	ino, err := g.ResolvePath(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ino
+}
+
+// An image written by an earlier build has ASCII dots. It stays readable;
+// a write into it leaves the dots it finds alone and gives new directories
+// EBCDIC dots, so such an image holds both forms until it is rewritten (by
+// convert, or a copy through cp -r).
+func TestFormat2AsciiDotsOfEarlierBuilds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.img")
+	f, _ := Create2(path, 4<<20, CreateOptions{})
+	f.MkDir("/old")
+	f.Close()
+	old := asciiDotsCopy(t, path)
+	assertDots(t, old, false)
+
+	g, err := Open2(old, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mustResolve(t, g, "/old/.."); got != ffsRootIno {
+		t.Errorf("/old/.. = %d, want the root", got)
+	}
+	if err := g.MkDir("/new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Rename("/old", "/new/old"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustResolve(t, g, "/new/old/.."); got != mustResolve(t, g, "/new") {
+		t.Errorf("/new/old/.. is %d after the move", got)
+	}
+	g.Close()
+	raw, _ := os.ReadFile(old)
+	var ascii, ebc int
+	for _, o := range dotOffsets(t, old) {
+		switch raw[o[0]+8] {
+		case '.':
+			ascii++
+		case 0x4B:
+			ebc++
+		}
+	}
+	if ascii != 2 || ebc != 1 { // the root and /new/old keep theirs, /new is new
+		t.Errorf("%d directories with ASCII dots and %d with EBCDIC, want 2 and 1", ascii, ebc)
+	}
+	fsckffs(t, old)
 }

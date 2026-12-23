@@ -2,8 +2,10 @@ package ufs
 
 // Format 2 is the 4.4BSD fast file system in its UFS1 form, stored
 // big-endian: the format NetBSD's makefs writes with "-B be -o version=1" and
-// fsck_ffs checks. Names are stored as UFSD receives them, in EBCDIC, except
-// "." and "..", which fsck_ffs wants in ASCII.
+// fsck_ffs checks. Names are stored as UFSD receives them, in EBCDIC, "." and
+// ".." included, as UFSD writes them itself. fsck_ffs wants those two in
+// ASCII, so it is run on a copy with the dots turned. The reader takes either
+// form, so images of earlier builds, which have ASCII dots, still open.
 //
 // The superblock and the cylinder group blocks are kept as the bytes they
 // were read in, and the fields this package uses are read and written at

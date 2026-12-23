@@ -65,8 +65,12 @@ their offsets there; `pkg/ufs/ffs.go` lists them. Defaults: 4096-byte blocks,
 cylinder per group (what `makefs` writes), no cluster maps (but the cluster
 maps of an image that has them are kept up to date).
 
-- Names are stored as UFSD receives them, in **EBCDIC**, up to 255 bytes.
-  `.` and `..` are ASCII: `fsck_ffs` insists on it. The reader takes either.
+- Names are stored as UFSD receives them, in **EBCDIC**, up to 255 bytes,
+  `.` and `..` included: UFSD writes them that way and matches them that way
+  (it does not find `..` in a path when it is ASCII). `fsck_ffs` insists on
+  ASCII, so it is run on a copy with the dots turned (`fsckffs` in
+  `pkg/ufs/tools_test.go`). The reader takes either form; images of builds
+  before this fix hold ASCII dots, and a write leaves those alone.
 - Owner and group are numbers (uid, gid). New inodes take both from the
   parent directory. The format 1 code page of an inode lives in bytes 120 to
   123 of the inode (`di_modrev`), as the UFS1 spike found.
@@ -76,8 +80,8 @@ maps of an image that has them are kept up to date).
 - Everything a checker computes (free counts, fragment runs, cluster maps) is
   recomputed from the bitmaps when a cylinder group is written. Do not
   maintain it by hand.
-- `fsck_ffs -n -f` must call every image the tool writes clean. See
-  `doc/testing.md`.
+- `fsck_ffs -n -f` must call every image the tool writes clean, on a copy with
+  the dots turned to ASCII. See `doc/testing.md`.
 
 ## Known Limitations
 

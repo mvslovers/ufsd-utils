@@ -66,11 +66,97 @@ func itoa(n int) string {
 	return string(b[i:])
 }
 
-// fsckffs runs fsck_ffs read-only on an image and fails the test unless it
-// calls the file system clean.
+// dotOffsets returns, for every directory of a format 2 image, the byte
+// offsets in the image file of its "." and ".." entries.
+func dotOffsets(t *testing.T, path string) [][2]int {
+	t.Helper()
+	g, err := Open2(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	var out [][2]int
+	todo := []uint32{ffsRootIno}
+	for len(todo) > 0 {
+		ino := todo[0]
+		todo = todo[1:]
+		d, err := g.readInode(ino)
+		if err != nil {
+			t.Fatal(err)
+		}
+		off := int(g.fragOff(uint64(d.DB[0])))
+		out = append(out, [2]int{off, off + dirsiz(1)})
+		ents, err := g.List(ino)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range ents {
+			if e.Name == "." || e.Name == ".." {
+				continue
+			}
+			if c, err := g.readInode(e.Ino); err != nil {
+				t.Fatal(err)
+			} else if c.Mode&IFMT == IFDIR {
+				todo = append(todo, e.Ino)
+			}
+		}
+	}
+	return out
+}
+
+// assertDots fails the test unless every directory of the image holds "."
+// and ".." in the given form: EBCDIC (the bytes UFSD itself writes) or ASCII
+// (what fsck_ffs wants).
+func assertDots(t *testing.T, path string, ebcdic bool) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dot := byte('.')
+	if ebcdic {
+		dot = 0x4B
+	}
+	for _, o := range dotOffsets(t, path) {
+		if raw[o[0]+7] != 1 || raw[o[0]+8] != dot ||
+			raw[o[1]+7] != 2 || raw[o[1]+8] != dot || raw[o[1]+9] != dot {
+			t.Errorf("directory at byte %d: \".\" is %d/%02X and \"..\" is %d/%02X%02X (namlen/name), want %02X",
+				o[0], raw[o[0]+7], raw[o[0]+8], raw[o[1]+7], raw[o[1]+8], raw[o[1]+9], dot)
+		}
+	}
+}
+
+// asciiDotsCopy returns the path of a copy of the image in which every "."
+// and ".." is ASCII. fsck_ffs insists on that form; UFSD writes and expects
+// EBCDIC, so the check runs on a copy, as the User's Guide describes.
+func asciiDotsCopy(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range dotOffsets(t, path) {
+		for i, n := range []int{1, 2} {
+			for k := 0; k < n; k++ {
+				if raw[o[i]+8+k] == 0x4B {
+					raw[o[i]+8+k] = '.'
+				}
+			}
+		}
+	}
+	cp := filepath.Join(t.TempDir(), "ascii-dots-"+filepath.Base(path))
+	if err := os.WriteFile(cp, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	return cp
+}
+
+// fsckffs runs fsck_ffs read-only on a copy of an image with the dots turned
+// to ASCII and fails the test unless it calls the file system clean.
 func fsckffs(t *testing.T, path string) {
 	t.Helper()
-	out, code := runTool(t, filepath.Dir(path), "fsck_ffs", "-n", "-f", filepath.Base(path))
+	cp := asciiDotsCopy(t, path)
+	out, code := runTool(t, filepath.Dir(cp), "fsck_ffs", "-n", "-f", filepath.Base(cp))
 	if code != 0 || strings.Contains(out, "UNREF") || strings.Contains(out, "INCORRECT") {
 		t.Fatalf("fsck_ffs exit %d:\n%s", code, out)
 	}
@@ -127,4 +213,25 @@ func TestFsckffsDetectsDamage(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "LINK COUNT") {
 		t.Fatalf("fsck_ffs accepted a wrong link count (exit %d):\n%s", code, out)
 	}
+}
+
+// fsck_ffs wants "." and ".." in ASCII, which is why fsckffs runs it on a
+// copy with the dots turned. Without the turn it must complain; if it did
+// not, the copy would be a needless step.
+func TestFsckffsWantsAsciiDots(t *testing.T) {
+	if !haveTool("fsck_ffs") {
+		t.Skip("fsck_ffs is not available")
+	}
+	path := filepath.Join(t.TempDir(), "x.img")
+	f, err := Create2(path, 4<<20, CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.MkDir("/d")
+	f.Close()
+	out, code := runTool(t, filepath.Dir(path), "fsck_ffs", "-n", "-f", filepath.Base(path))
+	if code == 0 || !strings.Contains(out, "MISSING") {
+		t.Fatalf("fsck_ffs accepted EBCDIC dots (exit %d):\n%s", code, out)
+	}
+	fsckffs(t, path) // clean on the copy with ASCII dots
 }
