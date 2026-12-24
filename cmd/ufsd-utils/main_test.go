@@ -73,6 +73,8 @@ func TestCreateOptionsOfTheOtherFormat(t *testing.T) {
 		{"create", img, "--format", "1", "--blksize", "3000"},
 		{"create", img, "--format", "1", "--inodes", "90"},
 		{"create", img, "--format", "1", "--inodes", "0.5"},
+		{"create", img, "--format", "1", "--inodes", "0"},
+		{"create", img, "--format", "1", "--inodes", "NaN"},
 	} {
 		if out := run(t, true, args...); !strings.Contains(out, "error:") {
 			t.Errorf("%v: no error message:\n%s", args, out)

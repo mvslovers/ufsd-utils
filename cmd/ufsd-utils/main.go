@@ -159,6 +159,12 @@ func cmdCreate(args []string) {
 				die("--%s belongs to format 2", n)
 			}
 		}
+		// ufs.Create reads 0 as "use the default"; an explicit --inodes 0
+		// is a value out of range, not a request for the default
+		// (mvslovers/ufsd-utils#29).
+		if set["inodes"] && !(*inodePct >= 1 && *inodePct <= 50) {
+			die("invalid inode percentage %g (must be between 1 and 50)", *inodePct)
+		}
 	}
 
 	// No owner unless one was asked for (mvslovers/ufsd#62). Deriving it
