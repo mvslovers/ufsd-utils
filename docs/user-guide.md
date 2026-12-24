@@ -609,10 +609,6 @@ Every error starts with `error:` and ends the command with the exit code 1.
 | `cannot move between two images` | `mv` works inside one image. |
 | `inode N is not a regular file` | `cat` or `cp` named a symbolic link or a directory. |
 
-> **A defect** (ufsd-utils#30): on a format 2 image the `already exists`
-> message names the root directory as `""` where format 1 prints `"/"`:
-> `error: create /s.txt: "s.txt" already exists in ""`.
-
 ## Command summary
 
 | Command | Purpose |
