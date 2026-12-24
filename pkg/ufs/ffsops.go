@@ -241,7 +241,8 @@ func (f *Image2) CreateFile(filePath string, data []byte) error {
 		return err
 	}
 	if f.exists(parent, name) {
-		return fmt.Errorf("%q already exists in %q", name, strings.TrimSuffix(filePath, "/"+name))
+		dir, _ := splitPath(filePath)
+		return fmt.Errorf("%q already exists in %q", name, dir)
 	}
 	if _, err := f.makeFile(parent, pd, encodeName(name), f.inherit(pd, IFREG|0644),
 		uint64(len(data)), bytesSource(data)); err != nil {
@@ -291,7 +292,8 @@ func (f *Image2) Symlink(target []byte, linkPath string) error {
 		return err
 	}
 	if f.exists(parent, name) {
-		return fmt.Errorf("%q already exists in %q", name, strings.TrimSuffix(linkPath, "/"+name))
+		dir, _ := splitPath(linkPath)
+		return fmt.Errorf("%q already exists in %q", name, dir)
 	}
 	if _, err := f.makeSymlink(parent, pd, encodeName(name), f.inherit(pd, IFLNK|0777), target); err != nil {
 		return err
