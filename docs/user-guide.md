@@ -54,7 +54,7 @@ image by itself; only `create` needs to be told.
 You need Go 1.22 or later. Either install the program:
 
 ```
-go install github.com/mvslovers/ufsd-utils/cmd/ufsd-utils@latest
+go install github.com/mvslovers/ufsd-utils/v2/cmd/ufsd-utils@latest
 ```
 
 or build it from source:

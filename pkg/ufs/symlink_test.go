@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mvslovers/ufsd-utils/pkg/ebcdic"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ebcdic"
 )
 
 func TestSymlinkRoundTrip(t *testing.T) {

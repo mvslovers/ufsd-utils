@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/mvslovers/ufsd-utils/pkg/ufs"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ufs"
 )
 
 func cmdUpload(args []string) {

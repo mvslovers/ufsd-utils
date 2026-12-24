@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mvslovers/ufsd-utils/pkg/ebcdic"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ebcdic"
 )
 
 // These tests run against both formats through the FS interface.

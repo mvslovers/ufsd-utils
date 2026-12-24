@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/mvslovers/ufsd-utils/pkg/ebcdic"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ebcdic"
 )
 
 // MkDir creates a new directory at the given path.
