@@ -94,6 +94,39 @@ func randBytes(n int, seed int64) []byte {
 	return b
 }
 
+// The message for a name that exists names the directory the same way in both
+// formats: "/" for the root, the path for any other directory.
+func TestFSAlreadyExistsNamesTheDirectory(t *testing.T) {
+	eachFormat(t, func(t *testing.T, opts CreateOptions) {
+		fs := newFS(t, opts, 4<<20)
+		if err := fs.MkDir("/d"); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{"", "/d"} {
+			if err := fs.CreateFile(dir+"/f", []byte("x")); err != nil {
+				t.Fatal(err)
+			}
+			if err := fs.Symlink([]byte("f"), dir+"/l"); err != nil {
+				t.Fatal(err)
+			}
+			in := dir
+			if in == "" {
+				in = "/"
+			}
+			for _, name := range []string{"f", "l"} {
+				want := fmt.Sprintf("%q already exists in %q", name, in)
+				if err := fs.CreateFile(dir+"/"+name, []byte("y")); err == nil || err.Error() != want {
+					t.Errorf("CreateFile %s/%s: %v, want %q", dir, name, err, want)
+				}
+				if err := fs.Symlink([]byte("f"), dir+"/"+name); err == nil || err.Error() != want {
+					t.Errorf("Symlink %s/%s: %v, want %q", dir, name, err, want)
+				}
+			}
+		}
+		checkFS(t, fs)
+	})
+}
+
 func TestFSFileSizes(t *testing.T) {
 	eachFormat(t, func(t *testing.T, opts CreateOptions) {
 		fs := newFS(t, opts, 40<<20)
