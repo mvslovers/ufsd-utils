@@ -162,7 +162,7 @@ func cmdCreate(args []string) {
 		// ufs.Create reads 0 as "use the default"; an explicit --inodes 0
 		// is a value out of range, not a request for the default
 		// (mvslovers/ufsd-utils#29).
-		if set["inodes"] && (*inodePct < 1 || *inodePct > 50) {
+		if set["inodes"] && !(*inodePct >= 1 && *inodePct <= 50) {
 			die("invalid inode percentage %g (must be between 1 and 50)", *inodePct)
 		}
 	}
