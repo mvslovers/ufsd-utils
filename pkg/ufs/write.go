@@ -293,7 +293,7 @@ func (img *Image) ReadLink(ino uint32) ([]byte, error) {
 
 // Symlink creates a symbolic link at linkPath whose target is target, given
 // as raw bytes (EBCDIC, the way UFSD stores it). The inode is made as UFSD
-// 1.7.0 makes it: mode 0xA1FF, one data block at addr[0] that holds the
+// 2.0.0 makes it: mode 0xA1FF, one data block at addr[0] that holds the
 // target. The target need not exist.
 func (img *Image) Symlink(target []byte, linkPath string) error {
 	if len(target) == 0 || len(target) > SymlinkMax {
