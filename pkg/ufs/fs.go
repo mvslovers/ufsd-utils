@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/mvslovers/ufsd-utils/pkg/ebcdic"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ebcdic"
 )
 
 // Format is the on-disk format of an image.

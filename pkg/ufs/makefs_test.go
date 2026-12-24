@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mvslovers/ufsd-utils/pkg/ebcdic"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ebcdic"
 )
 
 // node is what the host tree holds and what the image has to show.

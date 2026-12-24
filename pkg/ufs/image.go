@@ -6,7 +6,7 @@ import (
 	"math"
 	"os"
 
-	"github.com/mvslovers/ufsd-utils/pkg/ebcdic"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ebcdic"
 )
 
 // Image represents an open UFS370 disk image file.

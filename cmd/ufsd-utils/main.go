@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mvslovers/ufsd-utils/pkg/ebcdic"
-	"github.com/mvslovers/ufsd-utils/pkg/ufs"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ebcdic"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ufs"
 )
 
 // version is set at build time via -ldflags, or read from Go module

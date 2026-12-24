@@ -28,7 +28,7 @@ to MVS. It has the limits of both formats and the messages you may see.
 ## Install
 
 ```bash
-go install github.com/mvslovers/ufsd-utils/cmd/ufsd-utils@latest
+go install github.com/mvslovers/ufsd-utils/v2/cmd/ufsd-utils@latest
 ```
 
 Or build from source:

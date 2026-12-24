@@ -29,7 +29,7 @@ jobs:
         run: |
           VERSION=${{ steps.version.outputs.version }}
           LDFLAGS="-s -w -X main.version=${VERSION}"
-          MODULE=github.com/mvslovers/ufsd-utils/cmd/ufsd-utils
+          MODULE=github.com/mvslovers/ufsd-utils/v2/cmd/ufsd-utils
 
           platforms=(
             "darwin/amd64"

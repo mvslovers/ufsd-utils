@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mvslovers/ufsd-utils/pkg/ufs"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ufs"
 )
 
 var binary string

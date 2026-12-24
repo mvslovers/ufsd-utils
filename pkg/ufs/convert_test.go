@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mvslovers/ufsd-utils/pkg/ebcdic"
+	"github.com/mvslovers/ufsd-utils/v2/pkg/ebcdic"
 )
 
 const testPasswd = `# a passwd file
