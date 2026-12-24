@@ -41,14 +41,13 @@ image by itself; only `create` needs to be told.
 > image, so UFSD 1.x cannot mount it. For UFSD 1.x write `create --format 1`.
 > UFSD 2.0.0 and later mount format 2.
 
-> **UFSD before 1.7.0 reads less than ufsd-utils writes in format 1.**
+> **UFSD before 2.0.0 reads less than ufsd-utils writes in format 1.**
 > ufsd-utils uses all of the format: double and triple indirect blocks, and
-> directories of more than 16 blocks. UFSD before 1.7.0 follows only the direct
+> directories of more than 16 blocks. UFSD before 2.0.0 follows only the direct
 > and the single indirect blocks. It cuts a file after about 4 MB (4096-byte
 > blocks) and does not read a directory past 16 blocks (1024 entries at 4096
 > bytes). Keep files and directories of a format 1 image for such a UFSD below
-> these sizes. UFSD 1.7.0 adds double indirect blocks and larger directories;
-> the UFSD documentation says how far it reads.
+> these sizes. UFSD 2.0.0 also follows double and triple indirect blocks.
 
 ## Install ufsd-utils
 
@@ -583,7 +582,7 @@ UFSD documentation.
 | Time | no limit at 2038 | until 19 January 2038, 03:14:07 UTC |
 
 Both formats use direct, single, double and triple indirect blocks. UFSD before
-1.7.0 reads format 1 only up to the single indirect blocks (see [Which format to
+2.0.0 reads format 1 only up to the single indirect blocks (see [Which format to
 use](#which-format-to-use)).
 
 ## Messages you may see
