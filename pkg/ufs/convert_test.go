@@ -521,6 +521,31 @@ func TestConvertTooSmallNamesTheSource(t *testing.T) {
 	}
 }
 
+// Options that Create2 refuses are refused by Convert with the same message,
+// before the inode density is searched, and leave no image.
+func TestConvertRefusesBadGeometry(t *testing.T) {
+	src, _ := buildSource(t, 4096)
+	for _, tc := range []struct {
+		name string
+		co   CreateOptions
+		want string
+	}{
+		{"fragsize not a power of two", CreateOptions{FragSize: 99}, "invalid fragment size 99"},
+		{"fragsize larger than the block", CreateOptions{FragSize: 8192}, "invalid fragment size 8192"},
+		{"block size", CreateOptions{BlockSize: 1000}, "invalid block size 1000"},
+		{"group size", CreateOptions{GroupSize: 4096}, "group size 4096 is too small"},
+	} {
+		dst := filepath.Join(t.TempDir(), "dst.img")
+		_, err := Convert(src, dst, ConvertOptions{Nobody: true, Create: tc.co})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error = %v, want %q", tc.name, err, tc.want)
+		}
+		if _, statErr := os.Stat(dst); statErr == nil {
+			t.Errorf("%s: a refused conversion left an image", tc.name)
+		}
+	}
+}
+
 // A second name of an object that is skipped is skipped too; it must not
 // become a link to inode 0.
 func TestConvertSkipsEveryNameOfASkippedObject(t *testing.T) {
