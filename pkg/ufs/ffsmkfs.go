@@ -133,34 +133,45 @@ func planGeometry(sizeBytes int64, bsize, fsize, density, groupBytes uint32) (*g
 	return g, nil
 }
 
-// Create2 creates and formats a format 2 image of at most sizeBytes (a
-// whole number of blocks) and opens it.
-func Create2(path string, sizeBytes int64, o CreateOptions) (*Image2, error) {
-	bsize := o.BlockSize
+// checkCreate2Options applies the defaults to the block size, fragment size,
+// inode density and group size of o and refuses the combinations Create2
+// cannot lay out. Convert calls it before it plans anything.
+func checkCreate2Options(o CreateOptions) (bsize, fsize, density, groupBytes uint32, err error) {
+	bsize = o.BlockSize
 	if bsize == 0 {
 		bsize = DefaultBlockSize
 	}
 	if bsize != 4096 && bsize != 8192 {
-		return nil, fmt.Errorf("invalid block size %d for format 2 (must be 4096 or 8192)", bsize)
+		return 0, 0, 0, 0, fmt.Errorf("invalid block size %d for format 2 (must be 4096 or 8192)", bsize)
 	}
-	fsize := o.FragSize
+	fsize = o.FragSize
 	if fsize == 0 {
 		fsize = defaultFragSize
 	}
 	if !isPow2(fsize) || fsize < 512 || fsize > bsize || bsize/fsize > ffsMaxFrag {
-		return nil, fmt.Errorf("invalid fragment size %d for block size %d (a power of two from %d to %d)",
+		return 0, 0, 0, 0, fmt.Errorf("invalid fragment size %d for block size %d (a power of two from %d to %d)",
 			fsize, bsize, max(512, bsize/ffsMaxFrag), bsize)
 	}
-	density := o.BytesPerInode
+	density = o.BytesPerInode
 	if density == 0 {
 		density = defaultBytesPerInode
 	}
-	groupBytes := o.GroupSize
+	groupBytes = o.GroupSize
 	if groupBytes == 0 {
 		groupBytes = defaultGroupSize
 	}
 	if groupBytes < 2*bsize {
-		return nil, fmt.Errorf("group size %d is too small", groupBytes)
+		return 0, 0, 0, 0, fmt.Errorf("group size %d is too small", groupBytes)
+	}
+	return bsize, fsize, density, groupBytes, nil
+}
+
+// Create2 creates and formats a format 2 image of at most sizeBytes (a
+// whole number of blocks) and opens it.
+func Create2(path string, sizeBytes int64, o CreateOptions) (*Image2, error) {
+	bsize, fsize, density, groupBytes, err := checkCreate2Options(o)
+	if err != nil {
+		return nil, err
 	}
 	if sizeBytes < int64(bsize)*8 {
 		return nil, fmt.Errorf("image too small: need at least %d bytes", 8*bsize)

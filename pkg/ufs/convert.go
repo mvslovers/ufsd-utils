@@ -153,6 +153,9 @@ func Convert(src *Image, dstPath string, o ConvertOptions) (*ConvertResult, erro
 	if _, err := os.Lstat(dstPath); err == nil {
 		return nil, fmt.Errorf("%s already exists", dstPath)
 	}
+	if _, _, _, _, err := checkCreate2Options(o.Create); err != nil {
+		return nil, err
+	}
 	c := &converter{src: src, opts: o, res: &ConvertResult{}, dstIno: map[uint32]uint32{}, nobody: map[string]bool{}}
 
 	root, nInodes, err := c.scan()

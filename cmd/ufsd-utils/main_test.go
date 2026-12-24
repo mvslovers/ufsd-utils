@@ -192,6 +192,26 @@ func TestConvertCommand(t *testing.T) {
 	}
 }
 
+// convert refuses a fragment size that is not a power of two with the message
+// of create, and writes no image.
+func TestConvertRefusesBadFragsize(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old.img")
+	nw := filepath.Join(dir, "new.img")
+	run(t, false, "create", old, "--size", "4M", "--format", "1")
+	want := "invalid fragment size 99"
+	if out := run(t, true, "create", filepath.Join(dir, "c.img"), "--fragsize", "99"); !strings.Contains(out, want) {
+		t.Fatalf("create --fragsize 99:\n%s", out)
+	}
+	out := run(t, true, "convert", "--nobody", "--fragsize", "99", old, nw)
+	if !strings.Contains(out, want) || strings.Contains(out, "panic") {
+		t.Errorf("convert --fragsize 99:\n%s", out)
+	}
+	if _, err := os.Stat(nw); err == nil {
+		t.Error("a refused conversion left an image")
+	}
+}
+
 // checkEbcdicDots fails the test unless every directory of a format 2 image
 // holds "." and ".." as the EBCDIC bytes UFSD writes and matches.
 func checkEbcdicDots(t *testing.T, img string) {
