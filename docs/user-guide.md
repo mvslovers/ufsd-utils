@@ -49,6 +49,20 @@ image by itself; only `create` needs to be told.
 > bytes). Keep files and directories of a format 1 image for such a UFSD below
 > these sizes. UFSD 2.0.0 also follows double and triple indirect blocks.
 
+### Disks formatted on MVS
+
+ufsd-utils reads and writes both the format 2 images that `create` makes and
+the format 2 disks that were formatted on MVS. A disk that UFSFMT of UFSD 2.0
+formatted, also one that UFSMIGR filled afterwards, needs ufsd-utils 2.0.1 or
+later. ufsd-utils 2.0.0 refuses it with `superblock location 0 is not the
+standard one`.
+
+To work on such a disk, copy the data set to your workstation in binary,
+without any conversion. UFSD holds a data set that it has mounted read/write,
+so unmount the disk first. UFSFMT writes an older form of the superblock than
+`create` does. When ufsd-utils writes to the disk, it keeps that form. To send
+the disk back, see [Upload an image to MVS](#upload-an-image-to-mvs).
+
 ## Install ufsd-utils
 
 You need Go 1.22 or later. Either install the program:
@@ -604,6 +618,8 @@ Every error starts with `error:` and ends the command with the exit code 1.
 | `no space left on image ...` | The image is full. For `convert`, give `--size`. |
 | `an image of N bytes cannot hold the M inodes of the source; use a larger --size` | `convert` cannot plan enough inodes for the old tree in an image of the given size. Give `--size` more. |
 | `... is not a UFS image` | The file is neither a format 1 nor a format 2 image. |
+| `superblock location 0 is not the standard one` | You run ufsd-utils 2.0.0 on a disk that was formatted on MVS. Use 2.0.1 or later. |
+| `superblock location N is not the standard one` | From 2.0.1: the superblock names a location other than 0 or 8192. ufsd-utils does not open such a disk. |
 | `... is a little-endian UFS1 image` | The image was made for a little-endian machine. ufsd-utils reads big-endian UFS1 only. |
 | `cannot move between two images` | `mv` works inside one image. |
 | `inode N is not a regular file` | `cat` or `cp` named a symbolic link or a directory. |
