@@ -191,16 +191,54 @@ func fsck2(t *testing.T, path string) {
 		nffree += uint64(g.nffree)
 		nifree += uint64(g.nifree)
 	}
-	if got := f.sbU64(sbCstotal + 8); got != nbfree {
+	// an older superblock (no FS_FLAGS_UPDATED) has its totals in the 32-bit
+	// fields only, and the checkers look at its tables per cylinder, too
+	old := f.sb[sbOldFlags]&ffsFlagsUpdated == 0
+	total := func(i int) uint64 {
+		if old {
+			return uint64(f.sbU32(sbOldCstotal + 4*i))
+		}
+		return f.sbU64(sbCstotal + 8*i)
+	}
+	if got := total(1); got != nbfree {
 		t.Errorf("superblock counts %d free blocks, groups have %d", got, nbfree)
 	}
-	if got := f.sbU64(sbCstotal + 24); got != nffree {
+	if got := total(3); got != nffree {
 		t.Errorf("superblock counts %d free fragments, groups have %d", got, nffree)
 	}
-	if got := f.sbU64(sbCstotal + 16); got != nifree {
+	if got := total(2); got != nifree {
 		t.Errorf("superblock counts %d free inodes, groups have %d", got, nifree)
+	}
+	if old {
+		checkCylinders(t, f)
 	}
 	if ndir == 0 {
 		t.Error("no directories")
+	}
+}
+
+// checkCylinders compares cg_btot and cg_b, the free blocks of each cylinder,
+// with the fragment maps.
+func checkCylinders(t *testing.T, f *Image2) {
+	t.Helper()
+	for c := uint32(0); c < f.ncg; c++ {
+		g, err := f.cg(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := make([]uint32, f.oldCpg)
+		for b := uint32(0); b < g.ndblk/f.frag; b++ {
+			if f.blockFree(g, b) == f.frag {
+				want[b*f.frag*f.nspf/f.spc]++
+			}
+		}
+		btot, boff := g.u32(cgOldBtotoff), g.u32(cgOldBoff)
+		for i, n := range want {
+			total := g.u32(int(btot) + 4*i)
+			single := uint32(be.Uint16(g.raw[int(boff)+2*i:]))
+			if total != n || single != n {
+				t.Errorf("group %d cylinder %d: %d and %d free blocks stored, map has %d", c, i, total, single, n)
+			}
+		}
 	}
 }

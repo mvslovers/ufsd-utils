@@ -266,15 +266,17 @@ func (f *Image2) Flush() error {
 		nffree += uint64(be.Uint32(e[12:]))
 	}
 	now := uint64(f.now().Unix())
-	f.sbSet64(sbCstotal, ndir)
-	f.sbSet64(sbCstotal+8, nbfree)
-	f.sbSet64(sbCstotal+16, nifree)
-	f.sbSet64(sbCstotal+24, nffree)
+	if f.wide {
+		f.sbSet64(sbCstotal, ndir)
+		f.sbSet64(sbCstotal+8, nbfree)
+		f.sbSet64(sbCstotal+16, nifree)
+		f.sbSet64(sbCstotal+24, nffree)
+		f.sbSet64(sbTime, now)
+	}
 	f.sbSet32(sbOldCstotal, uint32(ndir))
 	f.sbSet32(sbOldCstotal+4, uint32(nbfree))
 	f.sbSet32(sbOldCstotal+8, uint32(nifree))
 	f.sbSet32(sbOldCstotal+12, uint32(nffree))
-	f.sbSet64(sbTime, now)
 	f.sbSet32(sbOldTime, uint32(now))
 
 	if err := f.writeAt(f.cs, f.fragOff(uint64(f.csaddr))); err != nil {

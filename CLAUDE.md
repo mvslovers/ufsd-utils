@@ -65,6 +65,11 @@ their offsets there; `pkg/ufs/ffs.go` lists them. Defaults: 4096-byte blocks,
 cylinder per group (what `makefs` writes), no cluster maps (but the cluster
 maps of an image that has them are kept up to date).
 
+- The superblock has two forms, told apart by `FS_FLAGS_UPDATED` (offset
+  211). `create` and `makefs` set it and use the 64-bit fields. UFSD's UFSFMT
+  leaves it clear, has size, data size, summary address, time and totals in the
+  32-bit fields only and leaves `fs_sblockloc` 0. Read a field that exists
+  twice through `sbField`, and write an image back in the form it has.
 - Names are stored as UFSD receives them, in **EBCDIC**, up to 255 bytes,
   `.` and `..` included: UFSD writes them that way and matches them that way
   (it does not find `..` in a path when it is ASCII). `fsck_ffs` insists on
