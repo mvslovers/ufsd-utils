@@ -15,6 +15,12 @@ package ufs
 // Everything a check computes (free counts, fragment runs, cylinder totals,
 // cluster maps) is recomputed from the bitmaps when a group is written, so
 // the counters cannot drift.
+//
+// There are two forms of the superblock, told apart by FS_FLAGS_UPDATED, as
+// NetBSD, UFSD and UFSFSCK do. makefs and this package set the flag and keep
+// size, data size, summary address, time and totals in the 64-bit fields.
+// UFSD's UFSFMT leaves it clear and has them in the 32-bit fields only; such
+// an image is written back in the same form.
 
 import (
 	"fmt"
@@ -154,7 +160,8 @@ type Image2 struct {
 	path     string
 	readOnly bool
 
-	sb []byte // struct fs as stored
+	sb   []byte // struct fs as stored
+	wide bool   // FS_FLAGS_UPDATED: the 64-bit fields are the valid ones
 
 	bsize, fsize, frag uint32
 	fragshift          uint32
@@ -227,8 +234,9 @@ func (f *Image2) load() error {
 	f.dblkno = f.sbU32(sbDblkno)
 	f.cgsize = f.sbU32(sbCgsize)
 	f.cssize = f.sbU32(sbCssize)
-	f.csaddr = uint32(f.sbU64(sbCsaddr))
-	f.size = f.sbU64(sbSize)
+	f.wide = f.sb[sbOldFlags]&ffsFlagsUpdated != 0
+	f.csaddr = uint32(f.sbField(sbCsaddr, sbOldCsaddr))
+	f.size = f.sbField(sbSize, sbOldSize)
 	f.fragshift = f.sbU32(sbFragshift)
 	f.contigsumsize = f.sbU32(sbContigsum)
 	f.nspf = f.sbU32(sbOldNspf)
@@ -248,8 +256,9 @@ func (f *Image2) load() error {
 		f.cgsize == 0 || f.cgsize > f.bsize || uint64(f.ncg)*uint64(f.fpg) < f.size {
 		return fmt.Errorf("inconsistent superblock (ncg %d, fpg %d, ipg %d)", f.ncg, f.fpg, f.ipg)
 	}
-	if f.sbU64(sbSblockloc) != ffsSBOff {
-		return fmt.Errorf("superblock location %d is not the standard one", f.sbU64(sbSblockloc))
+	// UFSFMT leaves the location 0
+	if loc := f.sbU64(sbSblockloc); loc != 0 && loc != ffsSBOff {
+		return fmt.Errorf("superblock location %d is not the standard one", loc)
 	}
 	if st, err := f.file.Stat(); err == nil && uint64(st.Size()) < f.size*uint64(f.fsize) {
 		return fmt.Errorf("image file is %d bytes, file system needs %d", st.Size(), f.size*uint64(f.fsize))
@@ -263,6 +272,15 @@ func (f *Image2) load() error {
 	}
 	f.cgs = make([]*cgroup, f.ncg)
 	return nil
+}
+
+// sbField reads a value that the superblock has in a 64-bit field or, in the
+// older form, in a 32-bit one.
+func (f *Image2) sbField(off64, off32 int) uint64 {
+	if f.wide {
+		return f.sbU64(off64)
+	}
+	return uint64(f.sbU32(off32))
 }
 
 func isPow2(n uint32) bool { return n != 0 && n&(n-1) == 0 }
@@ -309,8 +327,8 @@ type Geometry struct {
 func (f *Image2) Geometry() Geometry {
 	g := Geometry{
 		BlockSize: f.bsize, FragSize: f.fsize, Fragments: f.size, Groups: f.ncg,
-		InodesPerGroup: f.ipg, FragsPerGroup: f.fpg, DataFrags: f.sbU64(sbDsize),
-		MinFree: f.sbU32(sbMinfree), Created: time.Unix(int64(f.sbU64(sbTime)), 0),
+		InodesPerGroup: f.ipg, FragsPerGroup: f.fpg, DataFrags: f.sbField(sbDsize, sbOldDsize),
+		MinFree: f.sbU32(sbMinfree), Created: time.Unix(int64(f.sbField(sbTime, sbOldTime)), 0),
 		Label: cstring(f.sb[sbVolname : sbVolname+32]),
 	}
 	for c := uint32(0); c < f.ncg; c++ {
