@@ -166,9 +166,6 @@ $ ufsd-utils info c.img
 Root owner:      TOOLONGN
 ```
 
-> **A defect** (ufsd-utils#29): `--inodes 0` is accepted. The first line prints
-> `inodes=0.0%`, but the image gets the default 10 percent.
-
 ### Options of the other format
 
 An option that belongs to the other format is refused:
